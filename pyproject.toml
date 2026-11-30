@@ -19,7 +19,7 @@ dev = [
   "pytest==9.2.0",
   "pytest-cov==7.1.0",
   "ruff==0.17.6",
-  "httpx==0.28.1",
+  "httpx==0.29.0",
   "pip-audit==2.10.1",
 ]
 # Only the GitHub Pages build installs this group (`uv sync --locked --only-group docs`); it is not a default group,
