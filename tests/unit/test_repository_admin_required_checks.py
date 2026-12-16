@@ -10,14 +10,14 @@ the live policy without a word. Two things stop that from happening again, and b
   ``security.yml`` (a name that no job reports blocks every pull request for good), and the list must equal
   ``EXPECTED_REQUIRED_CHECKS`` below. The second pin is deliberate friction: the live ruleset cannot be read from a
   test, so the list in the test is the record of what the ruleset is supposed to say.
-* **The payloads are the live policy, and the task reads before it writes.** The payloads of ``protect-main``
-  and ``protect-release-tags`` equal ``EXPECTED_MAIN`` and ``EXPECTED_TAGS`` below (the live rulesets, read
-  2026-10-25), so an apply is a no-op today. Both tasks read the live ruleset, print what the update would remove,
-  weaken, add or change, and in apply mode refuse (exit non-zero, no write) to remove a rule, a required check, a
-  bypass actor or a ref pattern, to lower an approval count, or to switch off a protection, unless the input
-  ``allow_weakening`` is ticked. The behaviour tests run the real step body with a stub ``gh`` that answers from
-  canned rulesets and records every call, and mutate the payload builder one setting at a time to prove each
-  mutation is refused.
+* **The payloads are the live policy, and the task reads before it writes.** The payloads of ``protect-main`` and
+  ``protect-release-tags`` equal ``EXPECTED_MAIN`` and ``EXPECTED_TAGS`` below (the live rulesets, read 2026-10-25;
+  Protect main has asked for no approving review since 2026-12-16), so an apply is a no-op today. Both tasks read the
+  live ruleset, print what the update would remove, weaken, add or change, and in apply mode refuse (exit non-zero, no
+  write) to remove a rule, a required check, a bypass actor or a ref pattern, to lower an approval count, or to switch
+  off a protection, unless the input ``allow_weakening`` is ticked. The behaviour tests run the real step body with a
+  stub ``gh`` that answers from canned rulesets and records every call, and mutate the payload builder one setting at
+  a time to prove each mutation is refused.
 
 They need ``bash`` and ``jq``. GitHub's runners have both; a machine without them skips the behaviour tests,
 and ``test_ci_has_the_tools`` fails on CI if either is missing so a skip can never hide there.
@@ -677,4 +677,15 @@ def test_a_live_ruleset_stricter_than_the_payload_blocks_apply(tmp_path) -> None
     run, _ = run_step(tmp_path, "protect-main", apply=True, live=[live])
     assert run.returncode != 0
     assert "param: pull_request.required_approving_review_count: live 2, payload 0" in run.summary
+    assert run.writes == []
+
+
+@needs_tools
+def test_a_live_ruleset_with_review_switches_on_blocks_apply(tmp_path) -> None:
+    """Someone switched code owner review and last-push approval back on: the payload's false would lower both."""
+    live = live_main(pull_request={"require_code_owner_review": True, "require_last_push_approval": True})
+    run, _ = run_step(tmp_path, "protect-main", apply=True, live=[live])
+    assert run.returncode != 0
+    assert "param: pull_request.require_code_owner_review: live true, payload false" in run.summary
+    assert "param: pull_request.require_last_push_approval: live true, payload false" in run.summary
     assert run.writes == []
