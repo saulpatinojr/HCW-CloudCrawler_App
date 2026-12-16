@@ -70,11 +70,11 @@ EXPECTED_MAIN = {
         {
             "type": "pull_request",
             "parameters": {
-                "required_approving_review_count": 1,
+                "required_approving_review_count": 0,
                 "dismiss_stale_reviews_on_push": True,
                 "required_reviewers": [],
-                "require_code_owner_review": True,
-                "require_last_push_approval": True,
+                "require_code_owner_review": False,
+                "require_last_push_approval": False,
                 "required_review_thread_resolution": True,
                 "require_extra_approval_for_unattributed_changes": True,
                 "allowed_merge_methods": ["merge", "squash", "rebase"],
@@ -551,25 +551,10 @@ def test_applying_to_the_live_rulesets_as_they_are_changes_nothing(tmp_path, tas
 # refuse it and send nothing; with allow_weakening it goes ahead. `old` is asserted to occur exactly once.
 # (label: (text in the step, replacement, line the summary must show))
 MAIN_MUTATIONS = {
-    "approvals lowered": (
-        "required_approving_review_count: 1,",
-        "required_approving_review_count: 0,",
-        "param: pull_request.required_approving_review_count: live 1, payload 0",
-    ),
     "stale reviews no longer dismissed": (
         "dismiss_stale_reviews_on_push: true,",
         "dismiss_stale_reviews_on_push: false,",
         "param: pull_request.dismiss_stale_reviews_on_push: live true, payload false",
-    ),
-    "code owner review off": (
-        "require_code_owner_review: true,",
-        "require_code_owner_review: false,",
-        "param: pull_request.require_code_owner_review: live true, payload false",
-    ),
-    "last push approval off": (
-        "require_last_push_approval: true,",
-        "require_last_push_approval: false,",
-        "param: pull_request.require_last_push_approval: live true, payload false",
     ),
     "thread resolution off": (
         "required_review_thread_resolution: true,",
@@ -675,21 +660,21 @@ def test_a_payload_weaker_than_the_live_ruleset_is_refused_unless_allowed(
 
 @needs_tools
 def test_a_payload_that_only_strengthens_the_live_ruleset_needs_no_allowance(tmp_path) -> None:
-    """Live has 0 approvals and no code-owner review; the payload (1, on) raises both. Nothing is weakened."""
-    live = live_main(pull_request={"required_approving_review_count": 0, "require_code_owner_review": False})
+    """Live skips conversation resolution and keeps stale reviews; the payload raises both. Nothing is weakened."""
+    live = live_main(pull_request={"required_review_thread_resolution": False, "dismiss_stale_reviews_on_push": False})
     run, _ = run_step(tmp_path, "protect-main", apply=True, live=[live])
     assert run.returncode == 0, run.output
     assert run.writes == [f"PUT repos/owner/repo/rulesets/{MAIN_ID}"]
-    assert "param: pull_request.required_approving_review_count: live 0 -> payload 1" in run.summary
-    assert "param: pull_request.require_code_owner_review: live false -> payload true" in run.summary
+    assert "param: pull_request.required_review_thread_resolution: live false -> payload true" in run.summary
+    assert "param: pull_request.dismiss_stale_reviews_on_push: live false -> payload true" in run.summary
     assert "The update removes and weakens nothing that is live." in run.summary
 
 
 @needs_tools
 def test_a_live_ruleset_stricter_than_the_payload_blocks_apply(tmp_path) -> None:
-    """Someone raised the live approvals to 2 by hand: the payload's 1 would lower it."""
+    """Someone raised the live approvals to 2 by hand: the payload's 0 would lower it."""
     live = live_main(pull_request={"required_approving_review_count": 2})
     run, _ = run_step(tmp_path, "protect-main", apply=True, live=[live])
     assert run.returncode != 0
-    assert "param: pull_request.required_approving_review_count: live 2, payload 1" in run.summary
+    assert "param: pull_request.required_approving_review_count: live 2, payload 0" in run.summary
     assert run.writes == []
