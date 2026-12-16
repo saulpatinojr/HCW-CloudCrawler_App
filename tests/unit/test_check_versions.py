@@ -70,7 +70,7 @@ def test_a_from_that_names_an_earlier_stage_passes(tmp_path):
     "replace",
     [
         ("PYTHON_IMAGE_DIGEST=sha256:", "PYTHON_IMAGE_DIGEST=latest-"),  # not a digest
-        ("PYTHON_VERSION=3.15.2", "PYTHON_VERSION=3.15.1"),  # the tag no longer carries the version
+        ("PYTHON_VERSION=3.15.3", "PYTHON_VERSION=3.15.1"),  # the tag no longer carries the version
     ],
 )
 def test_a_broken_versions_env_fails(tmp_path, replace):

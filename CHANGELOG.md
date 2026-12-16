@@ -142,6 +142,13 @@ once, merge one before rebasing the next.
 
 ### Changed
 
+- **The image's base moves to `python:3.15.3-slim-trixie`, the same index digest as the website and the add-ons**
+  (2026-12-16). The HCW Python floor rose to 3.15.3 (saulpatinojr/HCW-HybridCloudWorks#2168), and the website's lab
+  image and the Cloud Crawler AddOn already run `python:3.15.3-slim-trixie@sha256:b70a7fb3…43e41d`; this repository
+  was still on 3.15.2. Both `FROM` lines of `infrastructure/docker/Dockerfile` and `infrastructure/docker/versions.env`
+  move together, and `scripts/check-versions.sh` holds them to each other. `requires-python` stays `>=3.15.2,<3.16`:
+  the newest uv cannot install 3.15.3 yet. No code change.
+
 - **The "Protect main" ruleset asks for no approving review, and `repository-admin.yml` now writes it that way**
   (owner decision 2026-12-16). Pull requests here are opened under the owner's account, and GitHub never lets the
   author of a pull request approve it, so the rule's one approving review, code owner review and approval of the most

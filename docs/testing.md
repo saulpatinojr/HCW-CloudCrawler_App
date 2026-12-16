@@ -62,7 +62,7 @@ installed.
     bash scripts/check-versions.sh
     ```
 
-    You should see one `ok FROM python:3.15.2-slim-trixie@sha256:...` line per `FROM` and no `::error` line.
+    You should see one `ok FROM python:3.15.3-slim-trixie@sha256:...` line per `FROM` and no `::error` line.
 
 6. **Check the packages for known vulnerabilities** with [pip-audit](https://pypi.org/project/pip-audit/).
 

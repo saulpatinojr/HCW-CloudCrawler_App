@@ -12,7 +12,7 @@
 #           hcw-cloud-crawler-appliance:dev                                          # lab only: no sign-in, opt-out
 # The image sets CC_BIND_HOST=0.0.0.0 and never sets the opt-out: leaving sign-in off is a choice the operator makes.
 
-FROM python:3.15.2-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928 AS deps
+FROM python:3.15.3-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS deps
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /build
 COPY requirements.lock.txt ./
@@ -30,7 +30,7 @@ for forbidden in ("azure", "msal", "boto3"):
 print("image contents verified: engine and appliance import; no cloud SDK")
 PY
 
-FROM python:3.15.2-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928 AS appliance
+FROM python:3.15.3-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS appliance
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=8080 CC_BIND_HOST=0.0.0.0
 RUN apt-get update \
  && apt-get upgrade -y --no-install-recommends \
