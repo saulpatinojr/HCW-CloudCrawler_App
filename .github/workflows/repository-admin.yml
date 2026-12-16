@@ -183,6 +183,9 @@ jobs:
           }
 
           # The payload each ruleset task sends. show-plan builds the same ones to show what a task would remove.
+          # Protect main requires no approving review (owner decision 2026-12-16): pull requests are opened under the
+          # owner's account, and GitHub never lets an author approve their own pull request; the website and the other
+          # HCW repositories work the same way. Conversation resolution and the required checks still apply.
           main_payload() {
             if ! jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and length > 0) and (unique | length) == length' <<<"$REQUIRED_CHECKS" > /dev/null; then
               say "REQUIRED_CHECKS must be a JSON array of unique, non-empty check names." >&2
@@ -198,11 +201,11 @@ jobs:
                 { type: "deletion" },
                 { type: "non_fast_forward" },
                 { type: "pull_request", parameters: {
-                    required_approving_review_count: 1,
+                    required_approving_review_count: 0,
                     dismiss_stale_reviews_on_push: true,
                     required_reviewers: [],
-                    require_code_owner_review: true,
-                    require_last_push_approval: true,
+                    require_code_owner_review: false,
+                    require_last_push_approval: false,
                     required_review_thread_resolution: true,
                     require_extra_approval_for_unattributed_changes: true,
                     allowed_merge_methods: ["merge", "squash", "rebase"] } },
