@@ -428,6 +428,15 @@ once, merge one before rebasing the next.
 
 ### Security
 
+- **Three accepted SQLite findings in the image scan register are renewed for 30 days, to 2027-01-15.** The entries for
+  CVE-2026-119373, CVE-2026-119374 and CVE-2026-119379 in `.trivyignore.yaml` (the list of image vulnerabilities the
+  owner has chosen to live with, each with a reason and an end date) ran out on 2026-12-13, and from that day
+  `tests/unit/test_image_scan.py::test_the_register_is_sound_today` failed the required `test` check on `main` and on
+  every pull request. The register's own rule was followed: a fresh image scan (run 49731510689) still finds no fixed
+  `libsqlite3-0` in Debian 13, nothing in the appliance or the engine mentions SQLite, and importing all 34 modules on
+  Python 3.15.2 still loaded neither Python's `sqlite3` module nor the library. Each entry says so and carries the new
+  date. The owner's original acceptance (issue #80) was for 30 days, so the renewal is too.
+
 - The image scan's accepted-risk file (`.trivyignore.yaml`) accepts CVE-2026-119373, CVE-2026-119374 and
   CVE-2026-119379 in `libsqlite3-0` 3.46.1-7+deb13u2 until 2026-12-13, the owner's decision on #80. Each needs a
   program that feeds SQLite crafted full-text-search data, an attacker's database file or an attacker's changeset;
