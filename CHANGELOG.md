@@ -13,6 +13,13 @@ once, merge one before rebasing the next.
 
 ### Added
 
+- **CI now checks that the built image runs the Python that `versions.env` names.** A new step in the `image` job
+  of `ci.yml` asks the freshly built appliance image for `python --version` and fails, naming both versions, when the
+  answer is not `PYTHON_VERSION` from `infrastructure/docker/versions.env`. The `lint` job already proved that every
+  `FROM` line carries the pinned digest, but a digest (a checksum of the base image) says nothing in itself about which
+  Python is inside, so a digest moved without its version, or the other way round, could pass unnoticed. The Cloud
+  Crawler AddOn has had the same step; `tests/security/test_ci_image_python_version.py` keeps the step in the job,
+  after the build, and runs its script against a stand-in for `docker`.
 - **The next release carries its build provenance as a file, `cloud_crawler_core-<version>.intoto.jsonl`** (the
   owner's decision of 2026-11-23, "apps: files"; the design is the website's proposed decision record 0044,
   "Signed releases"). Build provenance is a signed record of which workflow, tag and commit built a file. Every release
