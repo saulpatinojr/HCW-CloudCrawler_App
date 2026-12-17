@@ -4,7 +4,8 @@
 # Jobs: lint (ruff, lockfile export, base image pin versus FROM lines, release version consistency), test (96 percent coverage gate; the azmcp-marked
 # contract test excluded),
 # contract (the real Azure MCP Server 3.0.0 over stdio through npx: initialize and tools/list only, no Azure call),
-# image (build, startup refusal under a secret-bearing variable, non-root, health answers).
+# image (build, the image runs the PYTHON_VERSION of versions.env, startup refusal under a secret-bearing variable,
+# non-root, health answers).
 name: ci
 on:
   pull_request:
@@ -166,6 +167,24 @@ jobs:
           load: true
           push: false
           tags: "hcw-cloud-crawler-appliance:dev"
+      # The lint job proves every FROM is PYTHON_IMAGE@PYTHON_IMAGE_DIGEST, but a digest is only a checksum: only the
+      # image itself can say which Python it carries. This asks the built image and compares the answer with
+      # PYTHON_VERSION, so a digest moved without its version (or the other way round) fails here. The same check runs
+      # in the Cloud Crawler AddOn's ci.yml. tests/security/test_ci_image_python_version.py runs it.
+      - name: The image runs the Python that versions.env names (PYTHON_VERSION)
+        run: |
+          set -euo pipefail
+          lines="$(grep -c '^PYTHON_VERSION=' infrastructure/docker/versions.env || true)"
+          want="$(sed -n 's/^PYTHON_VERSION=//p' infrastructure/docker/versions.env | tr -d '\r')"
+          if [ "$lines" != 1 ] || ! [[ "$want" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error file=infrastructure/docker/versions.env::PYTHON_VERSION must appear once as major.minor.patch; it reads '${want}'"; exit 1
+          fi
+          have="$(docker run --rm --entrypoint python hcw-cloud-crawler-appliance:dev --version 2>&1)" || { echo "::error::could not run python --version in the built image: ${have}"; exit 1; }
+          have="${have#Python }"
+          if [ "$have" != "$want" ]; then
+            echo "::error file=infrastructure/docker/versions.env::the built image runs Python ${have}, but PYTHON_VERSION in versions.env is ${want}; PYTHON_IMAGE_DIGEST and PYTHON_VERSION must name the same Python"; exit 1
+          fi
+          echo "the built image runs Python ${have}, the version PYTHON_VERSION names"
       - name: Startup refusal, non-root and health
         run: |
           set -euo pipefail
