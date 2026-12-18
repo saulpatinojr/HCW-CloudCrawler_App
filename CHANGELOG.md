@@ -11,6 +11,19 @@ once, merge one before rebasing the next.
 
 ## [Unreleased]
 
+### Security
+
+- **The two high-severity findings the image scan reported are resolved** (found by the `publish-images.yml` dry run of
+  2026-12-18). Debian 13 marks both `no-dsa`, so no Debian update is coming for either.
+  - *CVE-2026-119586, `libsqlite3-0`: removed.* Nothing in the appliance uses SQLite, so the final stage of the
+    Dockerfile purges the library and Python's SQLite module. The flaw itself is in the `sqlite3` command-line
+    program, which the image never had.
+  - *CVE-2026-91094, `dpkg`: accepted, in `.trivyignore.yaml`, until 2027-06-16.* The flaw is in `dpkg-source`, which
+    unpacks Debian source packages and comes with `dpkg-dev`, not installed here. `dpkg` stays because it is the package
+    database the scan reads.
+  - New proof 4b in `scripts/image-proofs.sh`, also made by `ci.yml`'s image job on every pull request: the image holds
+    neither `libsqlite3-0` nor `dpkg-source`, so the removal and the reason for the accepted entry stay true.
+
 ## [0.2.0] - 2026-12-18
 
 Release 0.2.0 of the engine `cloud-crawler-core` and of the App edition. It holds everything merged since

@@ -448,6 +448,8 @@ if [[ "$args" == *" python -m pip --version "* ]]; then exit "${FAKE_PIP_EXIT:-1
 if [[ "$args" == *"command -v node"* ]]; then exit "${FAKE_NODE_EXIT:-1}"; fi
 if [[ "$args" == *"command -v npx"* ]]; then exit "${FAKE_NPX_EXIT:-1}"; fi
 if [[ "$args" == *"importlib.util"* ]]; then exit "${FAKE_SDK_EXIT:-0}"; fi
+if [[ "$args" == *" dpkg -s libsqlite3-0 "* ]]; then exit "${FAKE_SQLITE_EXIT:-1}"; fi
+if [[ "$args" == *"command -v dpkg-source"* ]]; then exit "${FAKE_DPKG_SOURCE_EXIT:-1}"; fi
 if [[ "$args" == *" -d "* ]]; then echo "cid-$RANDOM"; exit 0; fi
 if [[ "$args" == *"AZURE_CLIENT_SECRET=x"* ]]; then
   if [ "${FAKE_SECRET_HANGS:-0}" = 1 ]; then /bin/sleep 30; fi
@@ -489,7 +491,7 @@ def proofs(stand_ins, **answers: str):
 def test_a_good_image_passes_every_proof_and_every_started_container_is_removed(stand_ins):
     result, log = proofs(stand_ins)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.count("ok: ") == 8 and "all image proofs passed" in result.stdout
+    assert result.stdout.count("ok: ") == 9 and "all image proofs passed" in result.stdout
     calls = log.read_text(encoding="utf-8").splitlines()
     started = [c for c in calls if " -d " in c]
     assert len(started) == 2
@@ -511,6 +513,8 @@ def test_a_good_image_passes_every_proof_and_every_started_container_is_removed(
         ({"FAKE_NODE_EXIT": "0"}, "node is present in the image"),
         ({"FAKE_NPX_EXIT": "0"}, "npx is present in the image"),
         ({"FAKE_SDK_EXIT": "1"}, "a cloud SDK (azure, msal or boto3) can be imported"),
+        ({"FAKE_SQLITE_EXIT": "0"}, "libsqlite3-0 is installed in the image"),
+        ({"FAKE_DPKG_SOURCE_EXIT": "0"}, "dpkg-source is present in the image"),
         ({"FAKE_SECRET_EXIT": "0"}, "with AZURE_CLIENT_SECRET present the image exited 0, not 3"),
         ({"FAKE_SECRET_EXIT": "125"}, "with AZURE_CLIENT_SECRET present the image exited 125, not 3"),
         ({"FAKE_BARE_EXIT": "0"}, "with no sign-in and no opt-out the image exited 0, not 3"),
@@ -572,6 +576,8 @@ def test_the_proofs_cover_what_the_image_job_of_ci_proves():
         '"auth":"entra"',
         "401",
         "^PYTHON_VERSION=",
+        "dpkg -s libsqlite3-0",
+        "command -v dpkg-source",
     ):
         assert marker in ci, f"ci.yml's image job no longer holds {marker!r}; update this list with it"
         assert marker in script, f"scripts/image-proofs.sh lost the proof marked by {marker!r}"

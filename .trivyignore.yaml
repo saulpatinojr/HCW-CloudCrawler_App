@@ -125,3 +125,13 @@ vulnerabilities:
       modules on Python 3.15.2 still loaded neither sqlite3 nor libsqlite3; renewed for 30 days.
     owner: saulpatinojr
     expired_at: 2027-01-15
+  - id: CVE-2026-91094
+    statement: >-
+      dpkg (dpkg 1.22.22). The directory traversal is in dpkg-source, when it unpacks a Debian 3.0 (quilt) source
+      package. dpkg-source belongs to the dpkg-dev package, which is not installed in this image, and nothing in the
+      appliance unpacks source packages: the container runs one Python process as uid 10001. dpkg itself stays because
+      it is the package database the image scan reads. Debian marks it no-dsa (minor issue) for trixie, so no update is
+      coming; it is fixed in forky and sid (1.23.12). Proof 4b of scripts/image-proofs.sh and the image job of ci.yml fail
+      if dpkg-source is ever present. Added 2026-12-18 after the publish-images.yml dry run reported it.
+    owner: saulpatinojr
+    expired_at: 2027-06-16

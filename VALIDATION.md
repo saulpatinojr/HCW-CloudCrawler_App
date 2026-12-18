@@ -920,3 +920,22 @@ Run on 2026-12-18 on the release branch, with uv 0.13.17 (the workflows install 
 
 Not run: the workflow linters and the Terraform checks (no workflow, script or Terraform file changed), a Docker image
 build, and anything on GitHub.
+
+## Ran for the two image-scan findings (2026-12-18)
+
+The `publish-images.yml` dry run of 2026-12-18 (run 50292915853) passed its gate and warned about two HIGH findings
+with no fix available: CVE-2026-119586 in `libsqlite3-0` and CVE-2026-91094 in `dpkg`. Debian's security tracker
+(read the same day) marks both `no-dsa (Minor issue)` for trixie, with fixes only in sid (sqlite3 3.55.0-1) and in
+forky and sid (dpkg 1.23.12).
+
+| Check | Result |
+| --- | --- |
+| Does the appliance use SQLite? | No: no `sqlite3` import in `src/` or `packages/`. |
+| Lint, lockfile, versions, full test suite | `ruff check`, `ruff format --check` (106 files), `check-lockfiles.sh`, `check-versions.sh`, `pytest --cov` (3195 passed, coverage 98.47%), `actionlint` on `ci.yml`: all passed. |
+
+**Not run here:** the image build, the new proof 4b against a real image, and the Trivy scan, because this environment
+has no Docker service. The pull request's `image` job builds the image and makes the new checks; the next
+`publish-images.yml` dry run and the weekly `image-scan.yml` run must report neither finding. Not verified: that
+`apt-get purge libsqlite3-0` removes nothing else in the python:3.15.3-slim-trixie base (the build log lists what it
+removes) and that the appliance starts without Python's SQLite module (proofs 7 and 8 start it).
+
