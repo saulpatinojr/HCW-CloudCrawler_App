@@ -941,3 +941,13 @@ has no Docker service. The pull request's `image` job builds the image and makes
 metadata that `liblastlog2-2` depends on it and the essential `util-linux` depends on `liblastlog2-2`, so apt would
 refuse the purge and the build would fail. Both findings are therefore accepted instead, each guarded by proof 4b.
 Debian's file list for dpkg in trixie has no `dpkg-source` (it comes with `dpkg-dev`).
+
+## Ran for the glibc finding (2026-12-18)
+
+After the merge of the two findings above, the `publish-images.yml` dry run on `main` (run 50315776231, commit
+66e6090) passed every proof, including 4b on the built image, and its scan reported one new HIGH finding with no fix:
+CVE-2026-146838 in `libc6` and `libc-bin` 2.41-12+deb13u6. Debian's security tracker (read the same day) marks it
+`no-dsa (Minor issue)` for trixie, fixed only in sid 2.44-6; the flaw needs the CP1255 character set, used only by the
+`yi_US` locale. Accepted in `.trivyignore.yaml`, guarded by proof 4c. **Not run here:** proof 4c against a real image
+(no Docker service in this environment); the pull request's `image` job and the next dry run make it.
+
