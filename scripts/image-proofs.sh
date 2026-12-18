@@ -15,8 +15,8 @@
 #   2. It runs as user 10001, not root.
 #   3. It carries no pip, no Node.js and no npx (so it cannot start Azure MCP Server itself).
 #   4. No cloud SDK can be imported (azure, msal, boto3).
-#   4b. The packages .trivyignore.yaml and the Dockerfile rely on being absent are absent: no libsqlite3-0 (removed
-#      for CVE-2026-119586) and no dpkg-source (the tool CVE-2026-91094 is in, accepted on that basis).
+#   4b. The programs two accepted-risk entries rely on being absent are absent: no sqlite3 command-line shell (where
+#      CVE-2026-119586 is) and no dpkg-source (where CVE-2026-91094 is).
 #   5. It refuses to start (exit 3) when AZURE_CLIENT_SECRET is present.
 #   6. It refuses to start (exit 3) with no sign-in: the image listens on every address (ADR 0004).
 #   7. With the lab opt-out it starts and /api/health is flat and says edition "appliance".
@@ -113,14 +113,14 @@ probe='import importlib.util, sys; sys.exit(1 if any(importlib.util.find_spec(n)
 docker run --rm "$IMAGE" python -c "$probe" >/dev/null 2>&1 || fail "a cloud SDK (azure, msal or boto3) can be imported in the image"
 ok "no cloud SDK can be imported"
 
-# 4b. Absent packages that an accepted-risk entry or the Dockerfile's removal relies on.
-if docker run --rm "$IMAGE" dpkg -s libsqlite3-0 >/dev/null 2>&1; then
-  fail "libsqlite3-0 is installed in the image (the Dockerfile removes it for CVE-2026-119586)"
+# 4b. Programs that an accepted-risk entry in .trivyignore.yaml relies on being absent.
+if docker run --rm "$IMAGE" sh -c "command -v sqlite3" >/dev/null 2>&1; then
+  fail "the sqlite3 command-line shell is present in the image (the accepted-risk entry for CVE-2026-119586 relies on its absence)"
 fi
 if docker run --rm "$IMAGE" sh -c "command -v dpkg-source" >/dev/null 2>&1; then
   fail "dpkg-source is present in the image (the accepted-risk entry for CVE-2026-91094 relies on its absence)"
 fi
-ok "no libsqlite3-0 and no dpkg-source in the image"
+ok "no sqlite3 shell and no dpkg-source in the image"
 
 # 5 and 6. The two start-up refusals. Exit 3 is the appliance's own refusal; any other code is a different failure.
 code="$(exit_code_of -e AZURE_CLIENT_SECRET=x "$IMAGE")"

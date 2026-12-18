@@ -935,7 +935,9 @@ forky and sid (dpkg 1.23.12).
 
 **Not run here:** the image build, the new proof 4b against a real image, and the Trivy scan, because this environment
 has no Docker service. The pull request's `image` job builds the image and makes the new checks; the next
-`publish-images.yml` dry run and the weekly `image-scan.yml` run must report neither finding. Not verified: that
-`apt-get purge libsqlite3-0` removes nothing else in the python:3.15.3-slim-trixie base (the build log lists what it
-removes) and that the appliance starts without Python's SQLite module (proofs 7 and 8 start it).
+`publish-images.yml` dry run and the weekly `image-scan.yml` run must report neither finding as unaccepted.
 
+**Changed after review:** the first version purged `libsqlite3-0`. An independent review found from Debian's package
+metadata that `liblastlog2-2` depends on it and the essential `util-linux` depends on `liblastlog2-2`, so apt would
+refuse the purge and the build would fail. Both findings are therefore accepted instead, each guarded by proof 4b.
+Debian's file list for dpkg in trixie has no `dpkg-source` (it comes with `dpkg-dev`).

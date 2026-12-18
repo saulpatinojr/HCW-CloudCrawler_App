@@ -13,16 +13,17 @@ once, merge one before rebasing the next.
 
 ### Security
 
-- **The two high-severity findings the image scan reported are resolved** (found by the `publish-images.yml` dry run of
-  2026-12-18). Debian 13 marks both `no-dsa`, so no Debian update is coming for either.
-  - *CVE-2026-119586, `libsqlite3-0`: removed.* Nothing in the appliance uses SQLite, so the final stage of the
-    Dockerfile purges the library and Python's SQLite module. The flaw itself is in the `sqlite3` command-line
-    program, which the image never had.
-  - *CVE-2026-91094, `dpkg`: accepted, in `.trivyignore.yaml`, until 2027-06-16.* The flaw is in `dpkg-source`, which
-    unpacks Debian source packages and comes with `dpkg-dev`, not installed here. `dpkg` stays because it is the package
-    database the scan reads.
-  - New proof 4b in `scripts/image-proofs.sh`, also made by `ci.yml`'s image job on every pull request: the image holds
-    neither `libsqlite3-0` nor `dpkg-source`, so the removal and the reason for the accepted entry stay true.
+- **The two high-severity findings the image scan reported are decided and guarded** (found by the
+  `publish-images.yml` dry run of 2026-12-18). Debian 13 marks both `no-dsa`, so no Debian update is coming for either,
+  and neither package can leave the image: `libsqlite3-0` is needed by the essential `util-linux` (through
+  `liblastlog2-2`), and `dpkg` is itself essential. Both flaws are in programs this image does not have, so both are
+  accepted in `.trivyignore.yaml` with that reason:
+  - *CVE-2026-119586, `libsqlite3-0`:* the flaw is in the `sqlite3` command-line shell, which is not installed.
+    Reviewed with the other SQLite entries on 2027-01-15.
+  - *CVE-2026-91094, `dpkg`:* the flaw is in `dpkg-source`, which comes with `dpkg-dev`, not installed. Reviewed on
+    2027-01-23 with the older entries.
+  - New proof 4b in `scripts/image-proofs.sh`, also made by `ci.yml`'s image job on every pull request: neither a
+    `sqlite3` program nor `dpkg-source` is in the image, so the reason for each entry stays true.
 
 ## [0.2.0] - 2026-12-18
 

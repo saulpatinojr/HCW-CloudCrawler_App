@@ -1,6 +1,6 @@
 # Cloud Crawler App edition: the appliance image. One stage installs the hash-pinned runtime set and copies the engine
 # and the application as source trees (no build backend enters the image); the final stage runs as uid 10001 with pip
-# removed, no SQLite library (unused, and with a flaw Debian 13 will not fix) and /tmp the only writable path. Every FROM is the digest in infrastructure/docker/versions.env.
+# removed and /tmp the only writable path. Every FROM is the digest in infrastructure/docker/versions.env.
 #
 # Build:  docker build -f infrastructure/docker/Dockerfile -t hcw-cloud-crawler-appliance:dev .
 # Prove:  docker run --rm -e AZURE_CLIENT_SECRET=x hcw-cloud-crawler-appliance:dev   # exit 3: refused
@@ -32,12 +32,8 @@ PY
 
 FROM python:3.15.3-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS appliance
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=8080 CC_BIND_HOST=0.0.0.0
-# libsqlite3-0 goes: nothing here uses SQLite, and Debian 13 will ship no fix for CVE-2026-119586 (no-dsa). Python's
-# SQLite module goes with it, so `import sqlite3` fails instead of finding a library that is not there.
 RUN apt-get update \
  && apt-get upgrade -y --no-install-recommends \
- && apt-get purge -y libsqlite3-0 \
- && rm -f /usr/local/lib/python3.15/lib-dynload/_sqlite3*.so \
  && apt-get clean \
  && rm -rf /var/lib/apt/lists/* \
  && (python -m pip uninstall -y pip setuptools wheel >/dev/null 2>&1 || true) \

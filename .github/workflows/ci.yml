@@ -214,9 +214,9 @@ jobs:
           if docker run --rm hcw-cloud-crawler-appliance:dev python -m pip --version; then
             echo "::error::pip is present in the image"; exit 1
           fi
-          # Removed for CVE-2026-119586; and the accepted-risk entry for CVE-2026-91094 holds only while dpkg-source is absent.
-          if docker run --rm hcw-cloud-crawler-appliance:dev dpkg -s libsqlite3-0 >/dev/null 2>&1; then
-            echo "::error::libsqlite3-0 is installed in the image"; exit 1
+          # The accepted-risk entries for CVE-2026-119586 and CVE-2026-91094 hold only while these two programs are absent.
+          if docker run --rm hcw-cloud-crawler-appliance:dev sh -c "command -v sqlite3"; then
+            echo "::error::the sqlite3 command-line shell is present in the image"; exit 1
           fi
           if docker run --rm hcw-cloud-crawler-appliance:dev sh -c "command -v dpkg-source"; then
             echo "::error::dpkg-source is present in the image"; exit 1
