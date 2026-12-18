@@ -1,0 +1,60 @@
+# Identifiers and addresses only. No output is marked sensitive because none holds a secret.
+
+output "resource_group_name" {
+  description = "The resource group that holds everything this folder creates."
+  value       = azurerm_resource_group.app.name
+}
+output "appliance_app_name" {
+  value = azurerm_container_app.appliance.name
+}
+output "azure_mcp_app_name" {
+  value = azurerm_container_app.azure_mcp.name
+}
+output "appliance_fqdn" {
+  description = "The appliance's address. Internal: only apps in the same environment can reach it."
+  value       = azurerm_container_app.appliance.ingress[0].fqdn
+}
+output "azure_mcp_fqdn" {
+  description = "The Azure MCP app's address. Internal: only the appliance can reach it."
+  value       = azurerm_container_app.azure_mcp.ingress[0].fqdn
+}
+output "appliance_image" {
+  description = "The appliance image the plan deploys, by digest."
+  value       = var.image_ref
+}
+output "azure_mcp_image" {
+  description = "The Azure MCP Server image the plan deploys, by digest."
+  value       = var.azure_mcp_image_ref
+}
+output "azure_mcp_args" {
+  description = "The arguments the Azure MCP container is started with, in order."
+  value       = local.azure_mcp_args
+}
+output "appliance_settings" {
+  description = "The settings the appliance container receives. Identifiers and addresses only; there is no secret here."
+  value       = local.appliance_env
+}
+output "azure_mcp_settings" {
+  description = "The settings the Azure MCP container receives. Identifiers and switches only; there is no secret here."
+  value       = local.azure_mcp_env
+}
+output "appliance_identity_client_id" {
+  description = "Client id of the appliance's identity (CC_AZMCP_IDENTITY_CLIENT_ID). It holds no Azure role."
+  value       = azurerm_user_assigned_identity.appliance.client_id
+}
+output "azure_mcp_identity_principal_id" {
+  description = "Object id of the identity that reads Azure. Reader on reader_scopes is its only role."
+  value       = azurerm_user_assigned_identity.azure_mcp.principal_id
+}
+output "azure_mcp_application_client_id" {
+  description = "Client id of the Azure MCP server's app registration. It has no password and no certificate."
+  value       = azuread_application.azure_mcp.client_id
+}
+output "azure_mcp_audience" {
+  description = "The audience of the token the appliance sends to the Azure MCP app (CC_AZMCP_AUDIENCE)."
+  value       = local.azure_mcp_audience
+}
+output "azure_mcp_telemetry" {
+  description = "Plain words: whether the Azure MCP container sends usage telemetry to Microsoft."
+  value       = var.azure_mcp_telemetry_enabled ? "on: the server's default (usage telemetry goes to Microsoft)" : "off: AZURE_MCP_COLLECT_TELEMETRY=false"
+}

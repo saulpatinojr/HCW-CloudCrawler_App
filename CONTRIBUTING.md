@@ -86,8 +86,9 @@ Say in your pull request which of these you ran and what each result proves. Do 
 - Branch from the current `main` and keep each pull request to one purpose. Pull requests open ready for review.
 - Fill in the pull request template (GitHub shows it when you open the pull request): the commands you ran and what each proves, the checks you did not run and
   why, and whether the evidence is static, local or from CI.
-- `main` is protected by a ruleset: changes arrive through a pull request and the six checks `lint`, `test`,
-  `contract`, `pip-audit`, `secret-scan` and `image` must pass. Do not push straight to `main` and do not merge while a
+- `main` is protected by a ruleset: changes arrive through a pull request and the seven checks `lint`, `test`,
+  `contract`, `pip-audit`, `secret-scan`, `image` and `terraform` must pass (`terraform` becomes required when the owner
+  next applies the ruleset; see the README, "Branch and tag protection"). Do not push straight to `main` and do not merge while a
   check, a review or a security finding is open.
 - **Update `CHANGELOG.md` in the same pull request.** Add the entry under `## [Unreleased]` (written for a person who was
   not there: what changed and why it matters). The release workflows read this file, so see the README section

@@ -5,6 +5,8 @@
 # contract test excluded),
 # contract (the real Azure MCP Server 3.0.0 through npx, over stdio and over HTTP on 127.0.0.1: initialize and
 # tools/list only, no Azure call),
+# terraform (the deployment code under infrastructure/terraform: fmt, validate and plan-only tests with mocked
+# providers; no sign-in, no cloud call, nothing is ever applied here),
 # image (build, the image runs the PYTHON_VERSION of versions.env, startup refusal under a secret-bearing variable,
 # non-root, health answers).
 name: ci
@@ -113,7 +115,7 @@ jobs:
       - run: uv run ruff format --check .
       - name: requirements.lock.txt matches uv.lock
         run: bash scripts/check-lockfiles.sh
-      - name: versions.env and every FROM of the Dockerfile name the same base image digest
+      - name: versions.env, every FROM of the Dockerfile and the Terraform default name the same image digests
         run: bash scripts/check-versions.sh
       - name: Every place that names the release version agrees (a v* tag can never be corrected)
         run: python scripts/check-release-version.py
@@ -154,6 +156,22 @@ jobs:
       # Two routes to the same snapshot: over stdio (ADR 0001) and over HTTP on 127.0.0.1 (ADR 0008).
       - name: Azure MCP Server 3.0.0 tools/list matches the committed snapshot (ADR 0001)
         run: uv run pytest tests/contract -q -m azmcp
+  # The deployment code of ADR 0008 (decision 6). Format, validate and test only: `terraform test` plans against mocked
+  # providers, so no credential exists in this job and nothing is created anywhere. `terraform apply` is the owner's
+  # step (docs/deploy-to-azure.md). The Terraform release is the one these files were last run with locally.
+  terraform:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with: { terraform_version: "1.17.3", terraform_wrapper: false }
+      - run: terraform fmt -check -recursive infrastructure/terraform
+      - run: terraform -chdir=infrastructure/terraform/appliance-azure init -backend=false -input=false -lockfile=readonly
+      - run: terraform -chdir=infrastructure/terraform/appliance-azure validate
+      - name: Plan-only tests with mock providers (no sign-in, no cloud call)
+        run: terraform -chdir=infrastructure/terraform/appliance-azure test
   image:
     runs-on: ubuntu-26.04
     needs: [lint]

@@ -12,6 +12,9 @@ It fails (exit 1, one line per problem) unless all of this holds:
   (so the release machinery is the current one);
 * a dry run of publish-core.yml on `main` succeeded on exactly that commit, with the `build` AND the `attest` jobs
   green (the dry run ticked "attest"; without it the attestation steps were never exercised);
+* when the repository variable `DOCKERHUB_ENABLED` is `true` (the same tag then also publishes the appliance image,
+  which cannot be taken back), a dry run of publish-images.yml on `main` succeeded on exactly that commit with its
+  `dry-run` job green. While the variable is not `true` the tag publishes no image, and the check says so;
 * when `--tag` is given, no tag of that name exists in this clone.
 
 Run it from a clone after `git fetch origin`, with the GitHub CLI signed in. It changes nothing. Stdlib only.
@@ -30,6 +33,9 @@ REPO = "saulpatinojr/HCW-CloudCrawler_App"
 WORKFLOW = "publish-core.yml"
 GATED_PATHS = (".github", "scripts")
 REQUIRED_JOBS = ("build", "attest")
+IMAGE_WORKFLOW = "publish-images.yml"
+IMAGE_SWITCH = "DOCKERHUB_ENABLED"
+IMAGE_REQUIRED_JOB = "dry-run"
 TIMEOUT_SECONDS = 120.0
 
 
@@ -130,6 +136,57 @@ def dry_run_problems(repo: str, sha: str, workflow: str) -> tuple[list[str], lis
     ], []
 
 
+def image_dry_run_problems(repo: str, sha: str) -> tuple[list[str], list[str]]:
+    """(problems, notes): when the tag would also publish the image, its dry run was green on `sha`."""
+    listed = gh("variable", "list", "--repo", repo, "--json", "name,value")
+    if listed.returncode != 0:
+        return [f"could not read the repository variables: {(listed.stderr or listed.stdout).strip()}"], []
+    try:
+        variables = {v.get("name"): v.get("value") for v in json.loads(listed.stdout) if isinstance(v, dict)}
+    except (ValueError, TypeError) as error:
+        return [f"could not read the repository variables: {error}"], []
+    if variables.get(IMAGE_SWITCH) != "true":
+        return [], [f"{IMAGE_SWITCH} is not true, so this tag publishes no image (only the engine wheel)"]
+    runs = gh(
+        "run", "list", "--repo", repo, "--workflow", IMAGE_WORKFLOW, "--event", "workflow_dispatch", "--branch", "main",
+        "--status", "success", "--limit", "50", "--json", "databaseId,headSha",
+    )  # fmt: skip
+    if runs.returncode != 0:
+        return [f"could not list the image dry runs: {(runs.stderr or runs.stdout).strip()}"], []
+    try:
+        found = json.loads(runs.stdout)
+    except ValueError as error:
+        return [f"could not read the list of image dry runs: {error}"], []
+    mine = [
+        r for r in found if isinstance(r, dict) and r.get("headSha") == sha and isinstance(r.get("databaseId"), int)
+    ]
+    reasons: list[str] = []
+    for run in mine:
+        viewed = gh("run", "view", str(run["databaseId"]), "--repo", repo, "--json", "jobs")
+        if viewed.returncode != 0:
+            reasons.append(
+                f"run {run['databaseId']}: could not read its jobs: {(viewed.stderr or viewed.stdout).strip()}"
+            )
+            continue
+        try:
+            jobs = {j.get("name"): j.get("conclusion") for j in json.loads(viewed.stdout).get("jobs", [])}
+        except (ValueError, AttributeError) as error:
+            reasons.append(f"run {run['databaseId']}: could not read its jobs: {error}")
+            continue
+        if jobs.get(IMAGE_REQUIRED_JOB) == "success":
+            return [], [
+                f"image dry run https://github.com/{repo}/actions/runs/{run['databaseId']} built {sha[:12]}: "
+                f"{IMAGE_REQUIRED_JOB} green"
+            ]
+        reasons.append(f"run {run['databaseId']}: {IMAGE_REQUIRED_JOB} was {jobs.get(IMAGE_REQUIRED_JOB) or 'not run'}")
+    detail = f" ({'; '.join(reasons)})" if reasons else ""
+    return [
+        f"{IMAGE_SWITCH} is true, so this tag also publishes the appliance image, but no successful dry run of "
+        f"{IMAGE_WORKFLOW} on main built {sha[:12]}{detail}: run it (gh workflow run {IMAGE_WORKFLOW} --ref main), "
+        "wait for green, and do not let main move before you tag"
+    ], []
+
+
 def tag_problems(root: Path, tag: str) -> list[str]:
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
         return [f"tag {tag!r} is not v followed by X.Y.Z"]
@@ -157,6 +214,9 @@ def main(argv: list[str] | None = None) -> int:
     notes += more
     if re.fullmatch(r"[0-9a-f]{40}", args.sha):  # a malformed id has been reported; do not ask GitHub about it
         found, more = dry_run_problems(args.repo, args.sha, args.workflow)
+        problems += found
+        notes += more
+        found, more = image_dry_run_problems(args.repo, args.sha)
         problems += found
         notes += more
     if args.tag:

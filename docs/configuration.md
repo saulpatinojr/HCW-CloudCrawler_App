@@ -96,8 +96,9 @@ running resource, with no password or key). The design is
 
 > **This has not been run against real Azure.** It is tested against a fake server and a fake identity on one
 > computer, and the real Azure MCP Server 3.0.0 answers it over HTTP on that computer's own address. No token was
-> ever asked from a real managed identity and no call to Azure was made. The container image and the deployment code
-> that would run this in Azure do not exist yet ([Known limitations](known-limitations.md)).
+> ever asked from a real managed identity and no call to Azure was made. The deployment code that sets these values
+> for you exists ([Deploy to Azure](deploy-to-azure.md)), but no image has been published and nothing has been
+> deployed ([Known limitations](known-limitations.md)).
 
 The settings, all of them identifiers or numbers and none of them a secret:
 

@@ -62,7 +62,9 @@ installed.
     bash scripts/check-versions.sh
     ```
 
-    You should see one `ok FROM python:3.15.3-slim-trixie@sha256:...` line per `FROM` and no `::error` line.
+    You should see one `ok FROM python:3.15.3-slim-trixie@sha256:...` line per `FROM`, then one
+    `ok azure_mcp_image_ref default mcr.microsoft.com/azure-sdk/azure-mcp@sha256:...` line (the Azure MCP Server
+    image the deployment code uses is the one `versions.env` records), and no `::error` line.
 
 6. **Check the packages for known vulnerabilities** with [pip-audit](https://pypi.org/project/pip-audit/).
 
@@ -99,6 +101,46 @@ installed.
     You should see `gate (fixable HIGH,CRITICAL, unaccepted): PASS.` Read about the scanner at
     [Trivy](https://trivy.dev/docs/latest/guide/).
 
+10. **Check the deployment code** (only if you changed `infrastructure/terraform/`). Install
+    [Terraform](https://developer.hashicorp.com/terraform/install) 1.11 or later. These three commands sign in to
+    nothing and create nothing: the tests plan against stand-ins for Azure.
+
+    ```text
+    terraform fmt -check -recursive infrastructure/terraform
+    ```
+
+    You should see no output. Then, once per computer, download the two providers (the programs Terraform uses to
+    talk to Azure; this needs the internet):
+
+    ```text
+    terraform -chdir=infrastructure/terraform/appliance-azure init -backend=false -input=false
+    ```
+
+    You should see `Terraform has been successfully initialized!`. Then:
+
+    ```text
+    terraform -chdir=infrastructure/terraform/appliance-azure validate
+    ```
+
+    You should see `Success! The configuration is valid.` Then:
+
+    ```text
+    terraform -chdir=infrastructure/terraform/appliance-azure test
+    ```
+
+    You should see a last line `Success! 15 passed, 0 failed.` Never run `terraform apply` as part of testing;
+    [Deploy to Azure](deploy-to-azure.md) says who applies and when.
+
+11. **Prove a built image** (build it first: [Installation](installation.md), Route 2, step 3). This starts the image
+    a few times on this computer's own address and removes what it started.
+
+    ```text
+    bash scripts/image-proofs.sh hcw-cloud-crawler-appliance:dev
+    ```
+
+    You should see eight lines that start `ok:` and a last line `all image proofs passed for
+    hcw-cloud-crawler-appliance:dev`. This is the script the image release runs before it publishes.
+
 `make lint`, `make test` and `make test-contract` run some of these where `make` is installed.
 
 ## What the tests do not prove
@@ -108,6 +150,11 @@ installed.
   against a real directory (the README's sandbox runbook, 2026-10-26) was a manual check and is not part of these
   tests; [VALIDATION.md](../VALIDATION.md) records it.
 - **How GitHub runs the workflows.** The tests read the workflow files as text; only running them shows how they behave.
+- **The image release.** `publish-images.yml` has never run. Its tests read the file as text and run its scripts
+  against stand-ins for Docker; the Docker Hub login, the push, the signing and the verification run for the first
+  time on the first real version tag.
+- **The deployment.** `terraform test` plans against stand-ins and proves what the files say, not how Azure behaves.
+  Nothing has been applied.
 
 [Known limitations](known-limitations.md) and the repository's [validation record](../VALIDATION.md) list every check that was
 run and every one that was not.
