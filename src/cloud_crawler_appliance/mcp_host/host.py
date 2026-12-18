@@ -1,17 +1,22 @@
-"""Two hosts behind one interface: `StdioAzureMcpHost` starts the real server as a child process (the development
+"""Three hosts behind one interface: `StdioAzureMcpHost` starts the real server as a child process (the development
 model); `RecordedAzureMcpHost` replays fictional results from JSON recordings (tests, demonstrations, and the shape
-the website hands the lab edition). `evidence_from_result` is the result-to-evidence mapping both share: observed
-evidence of kind `azure-mcp-result`, provenance naming the tool, server, version and protocol, the request
-parameters as hashes, and the subject taken from the request's subscription."""
+the website hands the lab edition); `HttpAzureMcpHost` calls a hosted server over streamable HTTP, signed in to with
+the appliance's own managed identity (ADR 0008). `evidence_from_result` is the result-to-evidence mapping all three
+share: observed evidence of kind `azure-mcp-result`, provenance naming the tool, server, version and protocol, the
+request parameters as hashes, and the subject taken from the request's subscription."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import httpx2
 from cloud_crawler_core.hashing import sha256_text
 from cloud_crawler_core.ingest import ingest
 from cloud_crawler_core.models import (
@@ -27,16 +32,17 @@ from cloud_crawler_core.models import (
 from mcp.client import Client
 
 from cloud_crawler_appliance.mcp_host.contract import ALLOWED_TOOLS, PIN, server_params
+from cloud_crawler_appliance.mcp_host.errors import (
+    SERVER_AUTH,
+    SERVER_TIMEOUT,
+    SERVER_UNREACHABLE,
+    SERVER_VERSION,
+    HostError,
+)
+from cloud_crawler_appliance.mcp_host.identity import ManagedIdentityTokens
+from cloud_crawler_appliance.security import logging as logs
 
 WILDCARD = "*"
-
-
-class HostError(RuntimeError):
-    """A refusal or failure of the host. The message is content-free (a code and a tool name)."""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
 
 
 @dataclass(frozen=True)
@@ -61,6 +67,7 @@ class AzureMcpHost:
 
     identity_mode: IdentityMode = IdentityMode.NONE
     mode: str = "off"
+    auth: str = ""  # only the HTTP host has a choice here; `/api/health` reads it
 
     async def __aenter__(self) -> AzureMcpHost:
         return self
@@ -113,6 +120,284 @@ class StdioAzureMcpHost(AzureMcpHost):
             server_version=info.version if info else "",
             protocol_version=self._client.protocol_version or "",
             is_error=bool(result.is_error),
+        )
+
+
+# The version the HTTP host offers in `initialize`. The server answers with the version it will speak, and that
+# answer is what later requests carry and what evidence records.
+HANDSHAKE_PROTOCOL_VERSION = "2025-11-25"
+PROTOCOL_VERSION_HEADER = "MCP-Protocol-Version"
+# Wait this long, once, before a second try at opening the connection when nothing answered at all.
+OPEN_RETRY_DELAY_SECONDS = 1.0
+# One answer is one tool result. This bounds what is read into memory before `max_rows` is applied at ingest.
+MAX_ANSWER_BYTES = 32 * 1024 * 1024
+
+
+class _NoAnswer(HostError):
+    """Nothing answered at all (refused, dropped, never connected). The one failure an open is tried again for."""
+
+
+class _UnusableAnswer(Exception):
+    """A `2xx` answer that is not a JSON-RPC result for the request. Named by the caller: `server_version` when the
+    host was opening, `tool_error` for a tool call."""
+
+
+def _message_for(body: bytes, content_type: str, request_id: int) -> dict[str, Any]:
+    """The JSON-RPC message that answers `request_id`, from a JSON body or from a server-sent event stream (lines
+    starting `data:`; one event may span several of them)."""
+    candidates: list[Any] = []
+    try:
+        if content_type.startswith("text/event-stream"):
+            data: list[str] = []
+            for line in body.decode("utf-8").splitlines() + [""]:
+                if line.startswith("data:"):
+                    data.append(line[5:].removeprefix(" "))
+                elif not line and data:
+                    candidates.append(json.loads("\n".join(data)))
+                    data = []
+        else:
+            candidates.append(json.loads(body))
+    except ValueError:
+        raise _UnusableAnswer from None
+    for message in candidates:
+        if isinstance(message, dict) and message.get("id") == request_id and isinstance(message.get("result"), dict):
+            return message["result"]
+    raise _UnusableAnswer
+
+
+class HttpAzureMcpHost(AzureMcpHost):
+    """The hosted model (ADR 0008): Azure MCP Server 3.0.0 in its own container, called over streamable HTTP. The
+    server is stateless over HTTP, so every request is one `POST` that stands alone.
+
+    What it sends: `initialize` when it opens, then `tools/call` for tools on the allow-list. With
+    `auth="managed-identity"` each request carries a token for the Azure MCP application, asked from the
+    container's identity endpoint (`identity.py`); the token never leaves memory.
+
+    What it tries twice, and only these: opening, after one second, when nothing answered at all; and a request
+    answered `401`, after asking for a fresh token. A tool call that reached the server is never repeated.
+
+    Every failure is a `HostError` with a fixed code (`errors.py`). Its log events carry a code, a count and a
+    duration; never the address, the audience, a token, an argument or a result."""
+
+    mode = "http"
+
+    def __init__(
+        self,
+        url: str,
+        *,
+        auth: str = "managed-identity",
+        tokens: ManagedIdentityTokens | None = None,
+        connect_timeout_seconds: float = 5,
+        read_timeout_seconds: float = 180,
+        transport: httpx2.AsyncBaseTransport | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        if (auth == "managed-identity") != (tokens is not None):
+            raise ValueError("managed-identity needs a token source, and none must not have one")
+        self.auth = auth
+        self.identity_mode = IdentityMode.MANAGED_IDENTITY if tokens is not None else IdentityMode.NONE
+        self._url = url
+        self._tokens = tokens
+        self._timeout = httpx2.Timeout(
+            read_timeout_seconds, connect=connect_timeout_seconds, pool=connect_timeout_seconds
+        )
+        self._transport = transport  # tests hand in a fake server; nothing else uses it
+        self._sleep = sleep
+        self._client: httpx2.AsyncClient | None = None
+        self._ids = 0
+        self._server_name = ""
+        self._server_version = ""
+        self._protocol_version = ""
+        # One run at a time: the appliance holds one host, and two runs must not close each other's connection.
+        self._busy = asyncio.Lock()
+
+    def __repr__(self) -> str:  # never the address
+        return "HttpAzureMcpHost()"
+
+    @classmethod
+    def from_settings(
+        cls,
+        settings: Any,
+        env: Mapping[str, str] | None = None,
+        *,
+        transport: httpx2.AsyncBaseTransport | None = None,
+        identity_transport: httpx2.AsyncBaseTransport | None = None,
+    ) -> HttpAzureMcpHost:
+        tokens = None
+        if settings.azmcp_auth == "managed-identity":
+            tokens = ManagedIdentityTokens(
+                audience=settings.azmcp_audience,
+                client_id=settings.azmcp_identity_client_id,
+                env=env,
+                transport=identity_transport,
+            )
+        return cls(
+            settings.azmcp_url,
+            auth=settings.azmcp_auth,
+            tokens=tokens,
+            connect_timeout_seconds=settings.azmcp_connect_timeout_seconds,
+            read_timeout_seconds=settings.azmcp_read_timeout_seconds,
+            transport=transport,
+        )
+
+    async def __aenter__(self) -> HttpAzureMcpHost:
+        await self._busy.acquire()
+        started = time.monotonic()
+        attempts = 0
+        try:
+            # trust_env=False: requests never go through a proxy named in the environment, which would be handed
+            # the token. Redirects are not followed, so the token is never sent to another address.
+            self._client = httpx2.AsyncClient(
+                transport=self._transport, timeout=self._timeout, trust_env=False, follow_redirects=False
+            )
+            if self._tokens is not None:
+                await self._tokens.get()  # before any request: no token, nothing is sent to the server
+            while True:
+                attempts += 1
+                try:
+                    info = await self._initialize()
+                    break
+                except _NoAnswer:
+                    if attempts > 1:
+                        raise
+                    await self._sleep(OPEN_RETRY_DELAY_SECONDS)
+            version = info.get("serverInfo", {}).get("version") if isinstance(info.get("serverInfo"), dict) else None
+            if not isinstance(version, str) or not version.startswith(PIN):
+                raise HostError(SERVER_VERSION, f"Azure MCP Server is not {PIN}")
+            protocol = info.get("protocolVersion")
+            name = info["serverInfo"].get("name")
+            self._server_version = version
+            self._server_name = name if isinstance(name, str) else ""
+            self._protocol_version = protocol if isinstance(protocol, str) else ""
+        except BaseException as exc:
+            await self._close()
+            self._busy.release()
+            if isinstance(exc, HostError):
+                self._log(opened=False, status=exc.code, attempts=attempts, started=started)
+            raise
+        self._log(opened=True, status="ok", attempts=attempts, started=started)
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self._close()
+        self._busy.release()
+
+    async def _close(self) -> None:
+        client, self._client = self._client, None
+        self._protocol_version = ""
+        if client is not None:
+            await client.aclose()
+
+    def _log(self, *, status: str, started: float, **fields: Any) -> None:
+        logs.log_event(
+            "azure_mcp_call", status=logs.word(status), ms=round((time.monotonic() - started) * 1000), **fields
+        )
+
+    async def _initialize(self) -> dict[str, Any]:
+        try:
+            return await self._request(
+                "initialize",
+                {
+                    "protocolVersion": HANDSHAKE_PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": {"name": "cloud-crawler-appliance", "version": "1"},
+                },
+            )
+        except _UnusableAnswer:
+            # A server that does not identify itself cannot be shown to be the pinned version.
+            raise HostError(SERVER_VERSION, f"Azure MCP Server is not {PIN}") from None
+
+    async def _request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        """One JSON-RPC request, and its result. A `401` is answered by asking for a fresh token and sending the
+        request once more; nothing else is sent twice from here."""
+        if self._client is None:
+            raise HostError("not_open", "the host is not open")
+        self._ids += 1
+        request_id = self._ids
+        payload = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+        headers = {"Accept": "application/json, text/event-stream"}
+        if self._protocol_version:
+            headers[PROTOCOL_VERSION_HEADER] = self._protocol_version
+        token = await self._tokens.get() if self._tokens is not None else None
+        status, content_type, body = await self._post(payload, headers, token)
+        if status == 401 and self._tokens is not None:
+            token = await self._tokens.get(fresh=True)
+            status, content_type, body = await self._post(payload, headers, token)
+        if status in (401, 403):
+            raise HostError(SERVER_AUTH, "Azure MCP Server refused the appliance's sign-in")
+        if not 200 <= status < 300:
+            # Something answered, but not the Azure MCP Server with a result: a gateway error or a wrong path.
+            raise HostError(SERVER_UNREACHABLE, "Azure MCP Server could not be reached")
+        return _message_for(body, content_type, request_id)
+
+    async def _post(
+        self, payload: dict[str, Any], headers: dict[str, str], token: str | None
+    ) -> tuple[int, str, bytes]:
+        assert self._client is not None  # noqa: S101 # nosec B101 - _request checked it
+        if token is not None:
+            headers = {**headers, "Authorization": f"Bearer {token}"}
+        try:
+            async with self._client.stream("POST", self._url, json=payload, headers=headers) as response:
+                body = bytearray()
+                if 200 <= response.status_code < 300:  # the body of a refusal is never read, logged or repeated
+                    async for chunk in response.aiter_bytes():
+                        body += chunk
+                        if len(body) > MAX_ANSWER_BYTES:
+                            raise _UnusableAnswer
+                return response.status_code, response.headers.get("content-type", "").lower(), bytes(body)
+        # `from None` throughout: the library's exception text can name the address, and must not travel with ours.
+        except httpx2.ConnectError, httpx2.ConnectTimeout:
+            raise _NoAnswer(SERVER_UNREACHABLE, "Azure MCP Server could not be reached") from None
+        except httpx2.TimeoutException:
+            raise HostError(SERVER_TIMEOUT, "Azure MCP Server did not answer in time") from None
+        except httpx2.HTTPError, httpx2.InvalidURL, OSError:
+            raise _NoAnswer(SERVER_UNREACHABLE, "Azure MCP Server could not be reached") from None
+
+    async def list_tools(self) -> list[dict[str, Any]]:
+        """`tools/list`, as the server answers it. The contract test compares this with the pinned snapshot; the
+        appliance itself never needs it, because the allow-list is fixed."""
+        tools: list[dict[str, Any]] = []
+        cursor: str | None = None
+        for _ in range(100):  # a paginator that never ends cannot hang the caller
+            try:
+                page = await self._request("tools/list", {"cursor": cursor} if cursor else {})
+            except _UnusableAnswer:
+                raise HostError("tool_error", "tools/list answered an error") from None
+            tools += [tool for tool in page.get("tools", []) if isinstance(tool, dict)]
+            cursor = page.get("nextCursor")
+            if not isinstance(cursor, str) or not cursor:
+                break
+        return tools
+
+    async def call(self, tool: str, arguments: dict[str, Any]) -> ToolResult:
+        _check_allowed(tool)
+        if self._client is None:
+            raise HostError("not_open", "the host is not open")
+        started = time.monotonic()
+        try:
+            try:
+                result = await self._request("tools/call", {"name": tool, "arguments": dict(arguments)})
+            except _UnusableAnswer:
+                raise HostError("tool_error", f"{tool} answered an error") from None
+        except HostError as exc:
+            self._log(tool=tool, status=exc.code, started=started)
+            raise
+        content = result.get("content")
+        is_error = result.get("isError") is True
+        self._log(tool=tool, status="tool_error" if is_error else "ok", started=started)
+        return ToolResult(
+            tool=tool,
+            arguments=dict(arguments),
+            structured=result.get("structuredContent"),
+            text="".join(
+                item["text"]
+                for item in (content if isinstance(content, list) else [])
+                if isinstance(item, dict) and isinstance(item.get("text"), str)
+            ),
+            server_name=self._server_name,
+            server_version=self._server_version,
+            protocol_version=self._protocol_version,
+            is_error=is_error,
         )
 
 

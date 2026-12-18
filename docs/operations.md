@@ -17,7 +17,7 @@ PowerShell 7 and Git Bash. If you run from source, the program's window is the l
     | --- | --- |
     | `production` | `false`, always |
     | `auth` | `entra` on a server; `off` is for a lab or your own machine only |
-    | `azureConnectivity` | `not-configured` on a server (`recorded` and `stdio-developer-credential` are for development) |
+    | `azureConnectivity` | `not-configured` on a server, or `http-managed-identity` once a hosted Azure MCP Server is configured (it says what is configured, not that the server answers). `recorded`, `stdio-developer-credential` and `http-local-test-no-identity` are for development |
     | `ledger` | counts of decisions, evidence, open contradictions and open proposals |
 
     If the command cannot connect, the program is not running: see [Troubleshooting](troubleshooting.md).
@@ -40,6 +40,8 @@ PowerShell 7 and Git Bash. If you run from source, the program's window is the l
     | `request_error` with `"status":403` | A valid token lacks the app role in `CC_AUTH_REQUIRED_ROLES`; `reason` is `role`. | Assign the role to that person or service in Entra. |
     | `request_error` with `"status":401` | A caller's token was refused; `reason` is one word such as `missing`, `expired` or `signature`. | `signature` means the token was not signed by your directory; many of them mean someone is trying tokens that are not yours. |
     | `request_error` with `"status":503` | The directory's signing keys could not be fetched. | Check the server can reach the internet. |
+    | `azure_mcp_call` with a `status` other than `ok` | Hosted mode: a call to Azure MCP Server failed. The line holds the code, the tool's name and a duration, never the address or a token. | Look the code up in [Troubleshooting](troubleshooting.md). |
+    | `collection_run` with a `status` | A run could not start, and wrote no evidence. | The same table. |
 
 ## Restart it
 

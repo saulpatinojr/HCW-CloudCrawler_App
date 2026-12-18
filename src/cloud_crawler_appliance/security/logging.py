@@ -6,13 +6,38 @@ import json
 import logging
 import sys
 import time
+from enum import StrEnum
 from typing import Any
 
 from cloud_crawler_core.redaction import VisitorDataError, assert_no_visitor_data, scrub
 
-QUIET_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access", "httpx", "mcp", "sse_starlette")
+# httpx2 and httpcore2 are the HTTP client of the hosted Azure MCP connection; their own log lines name addresses.
+QUIET_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access", "httpx", "httpx2", "httpcore2", "mcp", "sse_starlette")
 
 _silent = False
+
+
+class Word(StrEnum):
+    """The fixed words the hosted Azure MCP connection adds to log events (ADR 0008): the `http` mode and the error
+    codes of `mcp_host.http`. The guard (`assert_no_visitor_data`) accepts a string only when it is on the engine's
+    list of allowed words, or a member of an enumeration, which is a closed set by construction. These words are an
+    enumeration here because the engine's list is not this edition's to change; nothing else can be logged through
+    it, since `word` passes every other value on unchanged for the guard to judge."""
+
+    HTTP = "http"
+    SERVER_UNREACHABLE = "server_unreachable"
+    SERVER_TIMEOUT = "server_timeout"
+    SERVER_AUTH = "server_auth"
+    IDENTITY_UNAVAILABLE = "identity_unavailable"
+
+
+_WORDS = {member.value: member for member in Word}
+
+
+def word(value: Any) -> Any:
+    """`value` as a `Word` when it is one of this edition's fixed words; otherwise `value` itself, untouched, so the
+    guard still refuses anything that is neither an allowed word nor a member of a closed set."""
+    return _WORDS.get(value, value) if isinstance(value, str) else value
 
 
 def configure(*, silent: bool) -> None:

@@ -9,10 +9,12 @@ check that was run and every check that was not.
 
 ## Not built yet
 
-- **A hosted Azure connection.** The appliance talks to Azure MCP Server only as a child process over standard input and
-  output (stdio), using the developer's own sign-in, or replays recorded fictional results. Running under a managed
-  identity, or forwarding a person's token to a hosted server, is not implemented. `/api/health` therefore reports
-  `azureConnectivity` as `not-configured`, `stdio-developer-credential` or `recorded`, never `managed-identity` or `obo`.
+- **Forwarding a person's own token to Azure (on-behalf-of).** A hosted run reads Azure as one shared managed
+  identity, not as the person who asked. Passing a signed-in person's token through Azure MCP Server, so that Azure
+  applies that person's own permissions, is not implemented; `/api/health` never reports `obo`
+  ([decision record 0008](adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md), decision 2.7).
+- **Somewhere hosted to run it.** The hosted connection below exists in the code, but the published container image
+  and the deployment code (the two container apps, their identities and the role assignments) are not built yet.
 - **A saved ledger.** The ledger lives in memory and is lost when the program stops. It is not separated by tenant,
   user or session, so a second tenant must not share one appliance.
 - **The cost-ceiling detector** and the `cost_estimate_attach` tool.
@@ -22,6 +24,17 @@ check that was run and every check that was not.
 
 ## Not tested yet
 
+- **The hosted Azure connection has never met real Azure.** With `CC_AZMCP_MODE=http` the appliance calls an Azure MCP
+  Server 3.0.0 that runs in its own container, over HTTP, and signs in to it with a managed identity (an identity Azure
+  gives to a running resource, with no password or key). This is tested against a fake server and a fake identity on
+  one computer, and the real 3.0.0 server answered it over HTTP on that computer's own address (`initialize` and
+  `tools/list` only, with the server's own sign-in check switched off for that test; a second test left it on and
+  saw a caller without a token refused). **Not verified:** asking a real managed identity for a token (the request
+  follows Microsoft's documentation, but the address Azure really provides was never seen), a token being accepted by
+  a real Azure MCP Server, any call to Azure, HTTPS between the two containers, and the container image. The first
+  deployment is where these are proven
+  ([decision record 0008](adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md), "Validation";
+  [Configuration](configuration.md), "Connect to a hosted Azure MCP Server").
 - **Microsoft Entra sign-in has run against one real tenant, once.** On 2026-10-26 the README's sandbox runbook
   ("Checking sign-in against a real tenant") was run in the owner's demo tenant. All seven calls answered as written, the
   start-up refusal and the role check worked, and a real version 2.0 token carried the expected `iss`, `aud`, `scp` and

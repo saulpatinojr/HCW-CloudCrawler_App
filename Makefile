@@ -22,7 +22,8 @@ lint:
 test:
 	uv run pytest -q --cov=packages --cov=src --cov-report=term-missing
 
-# Starts the real Azure MCP Server 3.0.0 through npx (Node.js 26 and network needed; no Azure sign-in).
+# Starts the real Azure MCP Server 3.0.0 through npx, over stdio and over HTTP on 127.0.0.1, and stops it again
+# (Node.js 26 and network needed; no Azure sign-in).
 test-contract:
 	uv run pytest tests/contract -q -m azmcp
 

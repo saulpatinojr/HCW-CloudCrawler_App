@@ -32,21 +32,28 @@ This page shows how the parts fit and where each rule is kept. The reasons behin
 | --- | --- | --- |
 | **Engine** | Evidence, decision, claim, drift, contradiction and review models; canonical hashing; payload redaction; the detectors; the drift engine; the ledger; the report bundle. | Depends on `pydantic` only: no HTTP client, no cloud SDK, no file or network access. Detector ids and evidence kinds are only added, never renamed. |
 | **Appliance** | The settings, the startup guard, the content-free logging, Entra sign-in, the MCP server, `/api/health` and the Azure MCP host. | Refuses to start with a secret-bearing Azure variable set. Every tool returns structured content plus short text and declares `callsAzure`. |
-| **Azure MCP Server** | What Azure reports. | Pinned to 3.0.0 and never forked or linked; the appliance starts it as a child process. |
+| **Azure MCP Server** | What Azure reports. | Pinned to 3.0.0 and never forked or linked; the appliance starts it as a child process, or calls one that runs in its own container. |
 
 ## The Azure MCP host
 
-The host is how the appliance reaches Azure MCP Server. It has three modes, set with `CC_AZMCP_MODE`:
+The host is how the appliance reaches Azure MCP Server. It has four modes, set with `CC_AZMCP_MODE`:
 
 | Mode | What happens | Used for |
 | --- | --- | --- |
 | `off` (default) | No Azure tool exists. | Using the ledger with evidence you hand in. |
 | `recorded` | Replays the fictional JSON results in `samples/azure-mcp`. | Trying the product and the tests, with no Azure access. |
 | `stdio` | Starts Azure MCP Server 3.0.0 through `npx` as a child process, using the developer's own sign-in. | Development. Every call is read-only. |
+| `http` | Calls an Azure MCP Server 3.0.0 that runs in its own container, over HTTP, and signs in to it with the appliance's own managed identity (an identity Azure gives to a running resource, with no password or key). | A hosted run. Built and tested against fakes; not yet run against real Azure. |
 
-A read-only allow-list refuses any other tool before a request is sent, and a contract test checks the allow-list
-against the real 3.0.0 tool list. Hosted Azure MCP under a managed identity or an on-behalf-of token is planned, not
-built ([Known limitations](known-limitations.md)).
+A read-only allow-list refuses any other tool before a request is sent, in every mode, and two contract tests check the
+real 3.0.0 tool list against one saved copy: once over the child-process route and once over HTTP.
+
+In the `http` mode the appliance asks its container's identity endpoint for a token that only the Azure MCP Server
+accepts, keeps it in memory, and never writes it anywhere. The appliance's identity has no permission on Azure itself;
+only the Azure MCP Server's identity reads Azure. When the server cannot be reached, the run answers a fixed error code
+and writes no evidence ([Configuration](configuration.md), "Connect to a hosted Azure MCP Server";
+[decision record 0008](adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md)). Forwarding a person's own
+token (on-behalf-of) is planned, not built ([Known limitations](known-limitations.md)).
 
 ## How a check flows
 

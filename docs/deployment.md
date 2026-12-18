@@ -29,7 +29,10 @@ answers `403` to a valid token that lacks the role. Both came with
   applications ([Known limitations](known-limitations.md)).
 - **A published image and a managed deployment.** You build the image yourself. There is no Azure Container Apps
   deployment, Bicep or Terraform ([`infrastructure/README.md`](../infrastructure/README.md) lists the plan).
-- **A hosted Azure connection.** A server copy cannot collect live Azure data; it can only hold evidence handed to it.
+- **A hosted Azure connection you can deploy.** The code that lets a server copy call a hosted Azure MCP Server under
+  a managed identity exists (`CC_AZMCP_MODE=http`, [Configuration](configuration.md)), but it has never been run
+  against real Azure, and the second container and the identities it needs are not deployed by anything here yet. Until
+  they are, a server copy can only hold evidence handed to it.
 - **A saved ledger, or more than one copy.** The ledger lives in the program's memory. Run exactly one copy, and expect a
   restart to empty it.
 

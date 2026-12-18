@@ -13,6 +13,48 @@ once, merge one before rebasing the next.
 
 ### Added
 
+- **The hosted connection: the App can call an Azure MCP Server that runs somewhere else, under a managed identity
+  (`CC_AZMCP_MODE=http`). Off by default, and not yet run against real Azure.** This is the first follow-up of
+  [ADR 0008](docs/adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md), the App's side only. Until now
+  the App could reach Azure MCP Server (Microsoft's separate program that reads Azure) only by starting it as a child
+  process on a developer's computer. Now it can also call one that runs in its own container, over HTTP.
+  - *What is new.* The setting `CC_AZMCP_MODE` takes a fourth value, `http`, beside `off` (still the default),
+    `recorded` and `stdio` (both unchanged). Six settings go with it: `CC_AZMCP_URL`, `CC_AZMCP_AUTH`,
+    `CC_AZMCP_AUDIENCE`, `CC_AZMCP_IDENTITY_CLIENT_ID`, `CC_AZMCP_CONNECT_TIMEOUT_SECONDS` and
+    `CC_AZMCP_READ_TIMEOUT_SECONDS`. None is a secret. A bad combination stops the App at start-up with a message that
+    names the setting: for example `http` with no address, a plain `http://` address that is not this computer's own,
+    or one of these settings left behind while the mode is something else.
+  - *How it signs in.* With a managed identity: an identity Azure gives to a running resource, with no password or key
+    for anyone to hold. When a run starts, the App asks its own container's identity endpoint for a token that only
+    the Azure MCP Server accepts, with one plain HTTP request and no Azure SDK, and sends it with each call. The token
+    is kept in memory only and is never written to a log, a file, the ledger, an error message or a response. It is
+    not a token for Azure itself. The start-up refusals (`AZURE_CLIENT_SECRET` and the four others) are unchanged; only
+    the explanation at the top of `edition.py` was reworded, because "the appliance itself never holds a token" is no
+    longer true in this one mode.
+  - *When the server cannot be reached, the App says so and makes nothing up.* A run that cannot start answers one of
+    five fixed codes (`server_unreachable`, `server_timeout`, `server_auth`, `identity_unavailable`,
+    `server_version`) with a sentence for a person, and writes no evidence. When one tool fails in the middle of a
+    run, the run records that tool's code and carries on. Two things are tried a second time, once: opening the
+    connection, one second later, when nothing answered at all; and a request the server answered `401`, after asking
+    for a fresh token. A tool call is never sent twice.
+  - *What you see.* `GET /api/health` reports `azureConnectivity: http-managed-identity`. It says what is configured;
+    it is not a live check. The health document is still flat (`id`, `version`, `edition` at the top level).
+  - *The existing rules were tested for the new route:* every log line still goes through the content-free writer
+    and carries only a code, a count and a duration; results are still redacted when they are stored, with the hash
+    taken first; `collection_run_azure` is still the only tool marked `callsAzure: true`; and a second contract test
+    starts the real Azure MCP Server 3.0.0 over HTTP on this computer's own address and compares its tools with the
+    same saved list as before. 174 tests were added.
+  - *What was not done, plainly.* No token was ever asked from a real managed identity, no call to Azure was made,
+    and the container image was never run. The image and the deployment code that would run this in Azure are the
+    next piece of work, so there is nowhere hosted to switch it on yet. `VALIDATION.md` lists what ran and what did
+    not.
+  - *One dependency line, no new package.* `pyproject.toml` now names `httpx2` (the HTTP client the MCP library
+    already brought into the image, at the version already locked), because the App now imports it itself. The lock
+    file and `requirements.lock.txt` gained only that reference; nothing new is installed.
+  - *The engine did not change* (`packages/cloud-crawler-core`), so nothing reaches the AddOn and its
+    `docs/whats-new-upstream.md` needs no entry.
+  - Where to read more: the README ("Connecting to a hosted Azure MCP Server"), `docs/configuration.md`,
+    `docs/troubleshooting.md` (the five codes), `docs/known-limitations.md` and `.env.example`.
 - **A proposed decision record for running the App hosted: [ADR 0008](docs/adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md).**
   A decision record writes down a choice and why it was made. On 2026-12-18 the owner decided to build the hosted run
   (the App reaching Azure with no person signed in) and a published appliance image next; this record proposes how, and

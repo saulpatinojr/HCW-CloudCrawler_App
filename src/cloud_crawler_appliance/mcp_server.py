@@ -70,7 +70,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from cloud_crawler_appliance import __version__
 from cloud_crawler_appliance.config import DEFAULT_HUMAN_SCOPE
-from cloud_crawler_appliance.mcp_host import AzureMcpHost, HostError, collect
+from cloud_crawler_appliance.mcp_host import RUN_FAILURE_TEXT, AzureMcpHost, HostError, collect
 from cloud_crawler_appliance.security import logging as logs
 from cloud_crawler_appliance.security.entra import principal_of
 
@@ -816,14 +816,16 @@ def build_mcp_server(
                         observed_ttl=observed_ttl,
                     )
             except HostError as exc:
-                logs.log_event("collection_run", status=exc.code)
-                raise ToolError(f"{exc.code}: the host refused the run") from None
+                # The run could not start. Nothing was written: no evidence, no run, no finding. The answer is the
+                # fixed code and a sentence for a person; an observation that was not made is never filled in.
+                logs.log_event("collection_run", status=logs.word(exc.code))
+                raise ToolError(f"{exc.code}: {RUN_FAILURE_TEXT.get(exc.code, 'the host refused the run')}") from None
             logs.log_event(
                 "collection_run",
                 evidence=run.summary.get("evidence", 0),
                 rows=run.summary.get("rows", 0),
                 errors=len(run.errors),
-                mode=host.mode,
+                mode=logs.word(host.mode),
             )
             return CollectionRunResult(run=run, azureConnectivity=host.mode)
 

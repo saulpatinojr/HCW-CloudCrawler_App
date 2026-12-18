@@ -8,6 +8,7 @@ import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 # Upper bound for every numeric setting, so derived values (minutes * 60, bytes) stay representable.
 MAX_SETTING = 1_000_000_000
@@ -43,7 +44,22 @@ def _hosts(env: Mapping[str, str], key: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(hosts))
 
 
-AZMCP_MODES = ("off", "stdio", "recorded")
+AZMCP_MODES = ("off", "stdio", "recorded", "http")
+# How the appliance signs in to a hosted Azure MCP Server (`http` mode only, ADR 0008). `managed-identity`: a token
+# for the Azure MCP application, asked from the container's own identity endpoint. `none`: no token, accepted only
+# when the address is this computer's own (a local test server).
+AZMCP_AUTH_MODES = ("managed-identity", "none")
+AZMCP_LOCAL_HOSTS = ("127.0.0.1", "localhost")
+DEFAULT_AZMCP_CONNECT_TIMEOUT_SECONDS = 5
+MIN_AZMCP_CONNECT_TIMEOUT_SECONDS = 1
+MAX_AZMCP_CONNECT_TIMEOUT_SECONDS = 30
+# 180 is what the stdio host uses; 230 stays under the 240 seconds Container Apps ingress allows one request.
+DEFAULT_AZMCP_READ_TIMEOUT_SECONDS = 180
+MIN_AZMCP_READ_TIMEOUT_SECONDS = 10
+MAX_AZMCP_READ_TIMEOUT_SECONDS = 230
+MAX_AZMCP_URL_LENGTH = 2048
+# Settings that mean something only with CC_AZMCP_MODE=http. Present with another mode, they are refused at start.
+AZMCP_HTTP_KEYS = ("CC_AZMCP_URL", "CC_AZMCP_AUTH", "CC_AZMCP_AUDIENCE", "CC_AZMCP_IDENTITY_CLIENT_ID")
 
 
 def _mode(env: Mapping[str, str], key: str) -> str:
@@ -51,6 +67,37 @@ def _mode(env: Mapping[str, str], key: str) -> str:
     if raw not in AZMCP_MODES:
         raise ValueError(f"{key} must be one of {', '.join(AZMCP_MODES)}")
     return raw
+
+
+def azmcp_url_is_local(url: str) -> bool:
+    """True when the address is this computer's own (`127.0.0.1` or `localhost`), the only place a test server is."""
+    return (urlsplit(url).hostname or "") in AZMCP_LOCAL_HOSTS
+
+
+def _check_azmcp_url(url: str) -> None:
+    """`https://` unless the host is this computer's own; no user name, password, query or fragment. The messages
+    never repeat the value: an address is the operator's data, and this text reaches the start-up log."""
+    if not url:
+        raise ValueError("CC_AZMCP_MODE=http needs CC_AZMCP_URL set to the address of the Azure MCP Server")
+    if len(url) > MAX_AZMCP_URL_LENGTH or any(ord(c) < 33 or ord(c) > 126 for c in url) or "\\" in url:
+        raise ValueError("CC_AZMCP_URL must be a plain web address without spaces")
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        _ = parts.port  # raises ValueError for a port that is not a number in range
+    except ValueError:
+        raise ValueError("CC_AZMCP_URL is not a valid web address") from None
+    if parts.scheme not in {"http", "https"} or not host:
+        raise ValueError("CC_AZMCP_URL must start with https:// and name a host")
+    if parts.username is not None or parts.password is not None or "@" in parts.netloc:
+        raise ValueError("CC_AZMCP_URL must not carry a user name or a password")
+    if parts.query or parts.fragment or "?" in url or "#" in url:
+        raise ValueError("CC_AZMCP_URL must not carry a query (?...) or a fragment (#...)")
+    if parts.scheme == "http" and host not in AZMCP_LOCAL_HOSTS:
+        raise ValueError(
+            "CC_AZMCP_URL must start with https://; plain http:// is accepted only for this computer's own address "
+            "(127.0.0.1 or localhost), for a local test"
+        )
 
 
 AUTH_MODES = ("off", "entra")
@@ -127,9 +174,21 @@ class Settings:
     # a deployment behind an ingress names its own FQDN here.
     allowed_hosts: tuple[str, ...] = ()
     # The Azure MCP host: off (no Azure tool exists), stdio (the development model: Azure MCP Server 3.0.0 as a child
-    # process over stdio, the developer's own credential chain), recorded (replay the JSON recordings in a directory).
+    # process over stdio, the developer's own credential chain), recorded (replay the JSON recordings in a directory),
+    # http (a hosted Azure MCP Server 3.0.0 over streamable HTTP, signed in to with a managed identity; ADR 0008).
     azmcp_mode: str = "off"
     azmcp_recordings: str = "samples/azure-mcp"
+    # `http` only (ADR 0008): the hosted Azure MCP Server's address, how the appliance signs in to it, and the two
+    # timeouts. None of these is a secret: the audience and the client id are identifiers.
+    azmcp_url: str = ""
+    # "" means the default for the mode: managed-identity with `http`, nothing otherwise.
+    azmcp_auth: str = ""
+    # The audience of the token the appliance asks for: `api://` and the Azure MCP application's client id.
+    azmcp_audience: str = ""
+    # The client id of the appliance's own user-assigned managed identity.
+    azmcp_identity_client_id: str = ""
+    azmcp_connect_timeout_seconds: int = DEFAULT_AZMCP_CONNECT_TIMEOUT_SECONDS
+    azmcp_read_timeout_seconds: int = DEFAULT_AZMCP_READ_TIMEOUT_SECONDS
     # Who may call /api and /mcp. off: nobody is asked (the lab default; /api/health is open in both modes).
     # entra: every route except /api/health needs a valid Microsoft Entra access token for the tenant and audience
     # below, and the human-only tools take the actor from the token (ADR 0004).
@@ -147,7 +206,60 @@ class Settings:
     # Off only. The appliance refuses to start with sign-in off on a non-loopback address unless this is true.
     allow_unauthenticated_non_loopback: bool = False
 
+    def _check_azmcp(self) -> None:
+        if self.azmcp_mode not in AZMCP_MODES:
+            raise ValueError(f"CC_AZMCP_MODE must be one of {', '.join(AZMCP_MODES)}")
+        low, high = MIN_AZMCP_CONNECT_TIMEOUT_SECONDS, MAX_AZMCP_CONNECT_TIMEOUT_SECONDS
+        if not low <= self.azmcp_connect_timeout_seconds <= high:
+            raise ValueError(f"CC_AZMCP_CONNECT_TIMEOUT_SECONDS must be between {low} and {high}")
+        low, high = MIN_AZMCP_READ_TIMEOUT_SECONDS, MAX_AZMCP_READ_TIMEOUT_SECONDS
+        if not low <= self.azmcp_read_timeout_seconds <= high:
+            raise ValueError(f"CC_AZMCP_READ_TIMEOUT_SECONDS must be between {low} and {high}")
+        given = {
+            "CC_AZMCP_URL": self.azmcp_url,
+            "CC_AZMCP_AUTH": self.azmcp_auth,
+            "CC_AZMCP_AUDIENCE": self.azmcp_audience,
+            "CC_AZMCP_IDENTITY_CLIENT_ID": self.azmcp_identity_client_id,
+        }
+        if self.azmcp_mode != "http":
+            stray = [key for key in AZMCP_HTTP_KEYS if given[key]]
+            if stray:
+                # A hosted address or identity with another mode would leave the operator believing the appliance
+                # is connected to a hosted Azure MCP Server when it is not.
+                raise ValueError(
+                    "settings for a hosted Azure MCP Server are present but CC_AZMCP_MODE is not http: "
+                    + ", ".join(stray)
+                )
+            return
+        _check_azmcp_url(self.azmcp_url)
+        if not self.azmcp_auth:
+            object.__setattr__(self, "azmcp_auth", "managed-identity")  # frozen: the default is resolved once, here
+        if self.azmcp_auth not in AZMCP_AUTH_MODES:
+            raise ValueError(f"CC_AZMCP_AUTH must be one of {', '.join(AZMCP_AUTH_MODES)}")
+        if self.azmcp_auth == "none":
+            if not azmcp_url_is_local(self.azmcp_url):
+                raise ValueError(
+                    "CC_AZMCP_AUTH=none is only for a test server on this computer's own address (127.0.0.1 or "
+                    "localhost); a hosted Azure MCP Server needs CC_AZMCP_AUTH=managed-identity"
+                )
+            stray = [key for key in ("CC_AZMCP_AUDIENCE", "CC_AZMCP_IDENTITY_CLIENT_ID") if given[key]]
+            if stray:
+                raise ValueError("CC_AZMCP_AUTH=none asks for no token, so remove: " + ", ".join(stray))
+            return
+        audience = self.azmcp_audience
+        if not audience.startswith("api://") or not _GUID.match(audience.removeprefix("api://")):
+            raise ValueError(
+                "CC_AZMCP_AUTH=managed-identity needs CC_AZMCP_AUDIENCE set to api:// followed by the client id of "
+                "the Azure MCP Server's app registration"
+            )
+        if not _GUID.match(self.azmcp_identity_client_id):
+            raise ValueError(
+                "CC_AZMCP_AUTH=managed-identity needs CC_AZMCP_IDENTITY_CLIENT_ID set to the client id of the "
+                "appliance's own managed identity"
+            )
+
     def __post_init__(self) -> None:
+        self._check_azmcp()
         if self.auth_mode not in AUTH_MODES:
             raise ValueError(f"CC_AUTH_MODE must be one of {', '.join(AUTH_MODES)}")
         if self.auth_mode == "off":
@@ -193,6 +305,14 @@ class Settings:
             allowed_hosts=_hosts(env, "CC_ALLOWED_HOSTS"),
             azmcp_mode=_mode(env, "CC_AZMCP_MODE"),
             azmcp_recordings=env.get("CC_AZMCP_RECORDINGS", "").strip() or "samples/azure-mcp",
+            azmcp_url=env.get("CC_AZMCP_URL", "").strip(),
+            azmcp_auth=env.get("CC_AZMCP_AUTH", "").strip().lower(),
+            azmcp_audience=env.get("CC_AZMCP_AUDIENCE", "").strip(),
+            azmcp_identity_client_id=env.get("CC_AZMCP_IDENTITY_CLIENT_ID", "").strip().lower(),
+            azmcp_connect_timeout_seconds=_int(
+                env, "CC_AZMCP_CONNECT_TIMEOUT_SECONDS", DEFAULT_AZMCP_CONNECT_TIMEOUT_SECONDS
+            ),
+            azmcp_read_timeout_seconds=_int(env, "CC_AZMCP_READ_TIMEOUT_SECONDS", DEFAULT_AZMCP_READ_TIMEOUT_SECONDS),
             auth_mode=auth_mode,
             entra_tenant_id=env.get("CC_ENTRA_TENANT_ID", "").strip(),
             entra_audience=_audiences(env, "CC_ENTRA_AUDIENCE"),

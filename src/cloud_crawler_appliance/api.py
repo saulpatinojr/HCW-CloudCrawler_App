@@ -19,7 +19,12 @@ from mcp.server.transport_security import TransportSecuritySettings
 from cloud_crawler_appliance import ADDON_ID, __version__
 from cloud_crawler_appliance.config import Settings
 from cloud_crawler_appliance.edition import CAPABILITIES, EDITION, azure_connectivity, refuse_forbidden_env
-from cloud_crawler_appliance.mcp_host import AzureMcpHost, RecordedAzureMcpHost, StdioAzureMcpHost
+from cloud_crawler_appliance.mcp_host import (
+    AzureMcpHost,
+    HttpAzureMcpHost,
+    RecordedAzureMcpHost,
+    StdioAzureMcpHost,
+)
 from cloud_crawler_appliance.mcp_server import AuthPolicy, build_mcp_server
 from cloud_crawler_appliance.security import logging as logs
 from cloud_crawler_appliance.security.entra import EntraAuthMiddleware, JwksFetcher, TokenVerifier
@@ -42,6 +47,9 @@ def host_for(settings: Settings, env=None) -> AzureMcpHost | None:
         return StdioAzureMcpHost(env)
     if settings.azmcp_mode == "recorded":
         return RecordedAzureMcpHost.from_directory(Path(settings.azmcp_recordings))
+    if settings.azmcp_mode == "http":
+        # Nothing is opened here: the address is called, and a token asked for, only when a run starts.
+        return HttpAzureMcpHost.from_settings(settings, env)
     return None
 
 
@@ -83,7 +91,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        logs.log_event("startup", detectors=len(DETECTORS), azmcp=settings.azmcp_mode, auth=entra)
+        logs.log_event("startup", detectors=len(DETECTORS), azmcp=logs.word(settings.azmcp_mode), auth=entra)
         async with mcp_app.router.lifespan_context(mcp_app):
             yield
         logs.log_event("shutdown")
@@ -105,7 +113,7 @@ def create_app(
             "edition": EDITION,
             "capabilities": list(CAPABILITIES),
             "asOf": _now_iso(),
-            "azureConnectivity": azure_connectivity(host.mode if host else "off"),
+            "azureConnectivity": azure_connectivity(host.mode, host.auth) if host else azure_connectivity("off"),
             "engine": {"name": "cloud-crawler-core", "version": engine_version, "detectors": sorted(DETECTORS)},
             "auth": settings.auth_mode,
             "mcp": {"path": MCP_PATH, "protocolVersion": MCP_PROTOCOL_VERSION, "stateless": True},
