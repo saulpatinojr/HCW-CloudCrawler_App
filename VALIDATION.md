@@ -715,8 +715,7 @@ Nothing reached Azure.
 
 ## Ran for the hosted Azure MCP connection (ADR 0008, follow-up (a))
 
-Run on 2026-12-18 on the branch `kb-cc-http`, on top of the ADR 0008 branch (`kb-cc-adr` at `bcdf3af`), on Linux with
-CPython 3.15.3, uv 0.13.17 and Node.js 24.22.3. The change adds the App's side of the hosted connection: the `http`
+Run on 2026-12-18 on the branch `kb-cc-http`, on Linux with CPython 3.15.3, uv 0.13.17 and Node.js 24.22.3. The change adds the App's side of the hosted connection: the `http`
 value of `CC_AZMCP_MODE`, its six settings, the HTTP host and the managed identity token request. The engine
 (`packages/cloud-crawler-core`) was not changed.
 
@@ -727,10 +726,10 @@ nothing was pushed and nothing was published.
 
 | Check | Ran | Command | Result |
 | --- | --- | --- | --- |
-| Install, lint and format | yes | `uv sync --all-packages`, `uv run ruff check .`, `uv run ruff format --check .` | Exit 0; all checks passed; 103 files already formatted |
+| Install, lint and format | yes | `uv sync --all-packages`, `uv run ruff check .`, `uv run ruff format --check .` | Exit 0; all checks passed; 104 files already formatted |
 | Lockfile export | yes | `bash scripts/check-lockfiles.sh` | `lockfile export matches uv.lock`. `pyproject.toml` now names `httpx2==2.16.0`; `uv lock` and `scripts/export-lockfiles.sh` changed only the lines that say what needs it. No package was added or moved |
 | Base image pin, release version | yes | `bash scripts/check-versions.sh`, `uv run python scripts/check-release-version.py` | `ok FROM python:3.15.3-slim-trixie@...`; `release version consistent: 0.1.1` |
-| Tests | yes | `uv run pytest -q --cov=packages --cov=src` | 2928 passed, 3 deselected (the three tests marked `azmcp`); coverage 98.45 percent against the 96 percent gate. 174 cases are new: 133 in `tests/unit/test_http_host.py`, 34 in `tests/security/test_hosted_connection_boundary.py`, 7 in `tests/acceptance/test_acceptance_azure_mcp_http.py` |
+| Tests | yes | `uv run pytest -q --cov=packages --cov=src` | 3030 passed, 3 deselected (the three tests marked `azmcp`); coverage 98.47 percent against the 96 percent gate. 276 cases are new: 133 in `tests/unit/test_http_host.py`, 102 in `tests/unit/test_http_host_hardening.py`, 34 in `tests/security/test_hosted_connection_boundary.py`, 7 in `tests/acceptance/test_acceptance_azure_mcp_http.py` |
 | Azure MCP contract tests | yes | `make test-contract` (`uv run pytest tests/contract -q -m azmcp`) | 3 passed: the stdio test as before, and two over HTTP (see the next table). No `azmcp server start --transport http` process was left running afterwards |
 | Documentation site | yes | `uv run python scripts/build-pages.py` | `built 25 pages in _site; every internal link and fragment resolves` |
 | Security tests | yes | part of the test run (`tests/security`) | Passed. The Makefile has no separate security target |
@@ -742,7 +741,7 @@ What the new tests prove, and against what:
 | What | Against | Result |
 | --- | --- | --- |
 | Each start-up refusal | `Settings.from_env` and a fresh process (`python -m cloud_crawler_appliance`) | 34 bad combinations each raise an error that names the setting and never repeats its value; 15 combinations of a hosted setting with another mode are refused; a fresh process exits 3 with `startup_refused`. Still refused under `AZURE_CLIENT_SECRET` in the `http` mode |
-| Each error code | The in-process fake server and fake identity endpoint (`tests/hosted_fakes.py`, no socket) | `server_unreachable`, `server_timeout`, `server_auth`, `identity_unavailable` and `server_version` each come from the failure they name |
+| Each error code | The in-process fake server and fake identity endpoint (`tests/hosted_fakes.py`, no socket) | `server_unreachable`, `server_timeout`, `server_auth`, `identity_unavailable` and `server_version` each come from the failure they name. A sixth code, `overloaded`, was added in review (see below) |
 | The two single retries | The same fakes | Opening is tried once more, after a recorded wait of one second, when nothing answered; a `401` gets one fresh token and one more try. A timeout, a `403`, a gateway error and a tool call are never tried again |
 | An unreachable server writes nothing | The whole appliance over real loopback sockets, with the server's address pointing at a closed port | The tool answers `server_unreachable`, the evidence list and the review list are empty, and `/api/health` still counts zero evidence |
 | The token is never written | Log lines, error text, tracebacks, the ledger, the run record and the working folder | 12 failure paths and the successful run: no token, identity header, address, audience, client id, subscription id or server reply text in any of them |
@@ -763,6 +762,24 @@ Did not run, and where each is proven:
 | HTTPS between the two containers | Needs the Container Apps environment | The same deployment |
 | The container image | Docker was not available | The `image` job on the pull request; the image publishing follow-up of ADR 0008 |
 | The pull request's checks on GitHub | Nothing was pushed from this session | The pull request |
+
+After an independent review of the first version, these were added and each was proven by breaking the code on
+purpose: 29 single changes were made to the source, one at a time, the test named for it was run, and the change was
+undone. 26 times the test failed; 3 times it hung until it was stopped after 60 seconds, which is the failure those
+three tests exist to prevent (a request, an identity request and a wait with no limit).
+
+| What | Against | Result |
+| --- | --- | --- |
+| No answer breaks a run's record | The fakes, through `collect` and through the `collection_run_azure` tool | A body of 200,000 opening brackets, a result nested 3,000 levels deep, a number such as `NaN`, an empty result, and a result with more rows than the limit each become a code for that one tool; the run record exists, carries the code, and holds the evidence of the other four tools. A cancellation and a keyboard interrupt still pass through |
+| The token and the identity header go nowhere else | The fakes, and one test over real loopback sockets with `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` pointing at a listener that counts connections | A redirect (301, 302, 303, 307, 308) to a second host is not followed by either client; the proxy listener was offered no connection; no request to the server carries the identity header and none to the identity endpoint carries a token; no request leaves before a token is held; the body of a refusal is never read; a token is dropped at least 30 seconds before the longest allowed call could outlive it |
+| Nothing waits without limit | The fakes, with a body that sends one byte every 20 milliseconds for ever | The request is cut off at the total time and answers `server_timeout`, and the next tool is still called; a second run answers `overloaded` after its wait and the host is free again afterwards; the host is released even when closing its connection fails |
+| Reading what the server sends | The fakes | Event streams with CR LF, LF and CR line ends and a leading byte-order mark are read; text holding U+2028, U+0085 and six other unusual line characters is kept whole; a `protocolVersion` that is not a date, or a name over 200 characters, is refused as `server_version` |
+| The version rule | One shared function, both hosts | `3.0.0` and `3.0.0+build` pass; `3.0.01`, `3.0.0-beta-evil`, `3.0.0.1` and 13 other values do not. The real server reported a passing value in both contract tests, and every recording and the snapshot pass |
+
+One behaviour changed for the `stdio` and `recorded` modes too: a result the engine refuses (for example too many
+rows) used to stop the run with an internal error; the run now records the engine's code for that tool and carries on.
+One was deliberately left: an empty answer is still stored as an empty observation in those two modes
+(`docs/known-limitations.md`, "Known rough edges"); only the `http` mode refuses it.
 
 Things worth knowing that the tests do not settle:
 

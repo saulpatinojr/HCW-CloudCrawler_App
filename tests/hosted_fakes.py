@@ -25,6 +25,7 @@ class FakeAzureMcp:
     `plan` scripts the next answers, one entry per request, before the normal behaviour resumes: `"refuse"` (the
     connection fails), `"timeout"` (no answer in time), `"drop"` (the connection breaks mid-answer), a status number
     (`401`, `403`, `502`), `"garbage"` (a `200` that is not JSON-RPC), `"rpc-error"` (a JSON-RPC error), or `"ok"`.
+    A step may also be a function taking the request and returning the response, for an answer no word describes.
     `accept` is the set of tokens that are let in; `None` lets everyone in (incoming sign-in switched off)."""
 
     def __init__(self, *, version: str = "3.0.0+fake", sse: bool = True, accept: set[str] | None = None) -> None:
@@ -52,9 +53,12 @@ class FakeAzureMcp:
                 "params": body.get("params"),
                 "headers": {k.lower(): v for k, v in request.headers.items()},
                 "url": str(request.url),
+                "host": request.url.host,
             }
         )
         step = self.plan.pop(0) if self.plan else "ok"
+        if callable(step):
+            return step(request)
         if step == "refuse":
             raise httpx2.ConnectError("All connection attempts failed", request=request)
         if step == "timeout":
@@ -109,7 +113,8 @@ class FakeAzureMcp:
 class FakeIdentityEndpoint:
     """The container's managed identity endpoint, faked (Microsoft Learn, "Managed identities in Azure Container
     Apps"): a `GET` with `X-IDENTITY-HEADER` answers `access_token` and `expires_on`. `tokens` are handed out in
-    order (the last one repeats); `plan` scripts failures: a status number, `"refuse"` or `"garbage"`."""
+    order (the last one repeats); `plan` scripts failures: a status number, `"refuse"`, `"garbage"`, or a function
+    taking the request and returning the response."""
 
     def __init__(self, tokens: tuple[str, ...] = (FAKE_TOKEN, FAKE_TOKEN_2), *, lifetime: int = 3600) -> None:
         self.tokens = list(tokens)
@@ -128,9 +133,12 @@ class FakeIdentityEndpoint:
                 "path": request.url.path,
                 "params": dict(request.url.params.multi_items()),
                 "headers": {k.lower(): v for k, v in request.headers.items()},
+                "host": request.url.host,
             }
         )
         step = self.plan.pop(0) if self.plan else "ok"
+        if callable(step):
+            return step(request)
         if step == "refuse":
             raise httpx2.ConnectError("All connection attempts failed", request=request)
         if isinstance(step, int):

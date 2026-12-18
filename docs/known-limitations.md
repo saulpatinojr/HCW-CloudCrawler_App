@@ -15,12 +15,26 @@ check that was run and every check that was not.
   ([decision record 0008](adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md), decision 2.7).
 - **Somewhere hosted to run it.** The hosted connection below exists in the code, but the published container image
   and the deployment code (the two container apps, their identities and the role assignments) are not built yet.
+- **A private certificate authority for the hosted connection.** In the `http` mode the program ignores every proxy
+  and certificate setting in its environment (`HTTPS_PROXY`, `SSL_CERT_FILE` and the like), so that its token can never
+  be handed to a proxy. The price is that it trusts only the public certificate authorities it ships with: an Azure MCP
+  Server behind a certificate from a company's own authority cannot be connected to yet. Azure Container Apps' own
+  addresses use public certificates, so the planned deployment is not affected.
+- **One collection run at a time in the `http` mode.** A second run that starts while the first is still going waits
+  five seconds and then answers `overloaded`.
 - **A saved ledger.** The ledger lives in memory and is lost when the program stops. It is not separated by tenant,
   user or session, so a second tenant must not share one appliance.
 - **The cost-ceiling detector** and the `cost_estimate_attach` tool.
 - **Live collectors** beyond the standard collection sequence, the operator pane (a screen) and Container Apps
   deployment.
 - **A user interface.** There is none; see the [Home](../README.md) page.
+
+## Known rough edges
+
+- **An empty answer is stored as evidence in the `stdio` and `recorded` modes.** If Azure MCP Server answers a tool call
+  with nothing at all (no data and no text), those two modes store an empty observation. An answer that says nothing is
+  not really an observation. The `http` mode refuses it (`tool_error`); the other two were left as they are so that
+  existing behaviour did not change unannounced, and should follow.
 
 ## Not tested yet
 

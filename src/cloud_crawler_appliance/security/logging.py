@@ -19,7 +19,7 @@ _silent = False
 
 class Word(StrEnum):
     """The fixed words the hosted Azure MCP connection adds to log events (ADR 0008): the `http` mode and the error
-    codes of `mcp_host.http`. The guard (`assert_no_visitor_data`) accepts a string only when it is on the engine's
+    codes in `mcp_host/errors.py`. The guard (`assert_no_visitor_data`) accepts a string only when it is on the engine's
     list of allowed words, or a member of an enumeration, which is a closed set by construction. These words are an
     enumeration here because the engine's list is not this edition's to change; nothing else can be logged through
     it, since `word` passes every other value on unchanged for the guard to judge."""

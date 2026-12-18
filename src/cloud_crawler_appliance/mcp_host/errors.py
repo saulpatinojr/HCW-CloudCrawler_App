@@ -14,6 +14,10 @@ IDENTITY_UNAVAILABLE = "identity_unavailable"
 # The server is not the pinned version, or did not say which version it is.
 SERVER_VERSION = "server_version"
 
+# Another collection run holds the one connection to Azure MCP Server, and did not finish within the wait. Not one
+# of the five codes of ADR 0008: it is the word the engine's log list already has for a concurrency limit.
+OVERLOADED = "overloaded"
+
 # What a person reads when a run could not start, by code. Each says what happened and that nothing was invented.
 RUN_FAILURE_TEXT = {
     SERVER_UNREACHABLE: "Azure MCP Server could not be reached, so nothing was collected and no evidence was written",
@@ -24,6 +28,8 @@ RUN_FAILURE_TEXT = {
     "Azure MCP Server and no evidence was written",
     SERVER_VERSION: "the server that answered is not Azure MCP Server 3.0.0, so nothing was collected and no "
     "evidence was written",
+    OVERLOADED: "another collection run is still using the connection to Azure MCP Server, so this one did not "
+    "start: nothing was collected and no evidence was written. Try again when the other run has finished",
 }
 
 

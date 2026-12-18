@@ -40,7 +40,7 @@ You should see nothing. The next start listens on port 8090. To undo it, run `Re
 | `CC_AZMCP_URL` | empty | With `http`: the address of the Azure MCP Server. It must start with `https://`, unless the host is `127.0.0.1` or `localhost`. |
 | `CC_AZMCP_AUTH` | `managed-identity` with `http` | With `http`: `managed-identity`, or `none` for a test server on this computer only. |
 | `CC_AZMCP_AUDIENCE`, `CC_AZMCP_IDENTITY_CLIENT_ID` | empty | With `managed-identity`: `api://` and the client id of the Azure MCP Server's app registration, and the client id of the appliance's own managed identity. Identifiers, not secrets. |
-| `CC_AZMCP_CONNECT_TIMEOUT_SECONDS`, `CC_AZMCP_READ_TIMEOUT_SECONDS` | `5`, `180` | With `http`: how long to wait for a connection (1 to 30) and for an answer (10 to 230). |
+| `CC_AZMCP_CONNECT_TIMEOUT_SECONDS`, `CC_AZMCP_READ_TIMEOUT_SECONDS` | `5`, `180` | With `http`: how long to wait for a connection (1 to 30), and how long one request may take in all, from sending it to the last byte of its answer (10 to 230). |
 | `CC_AUTH_MODE` | `off` | `off` or `entra` (Microsoft Entra sign-in). |
 | `CC_ENTRA_TENANT_ID` | empty | Your directory (tenant) id. Needed with `entra`. |
 | `CC_ENTRA_AUDIENCE` | empty | The accepted audience values, separated by spaces. Needed with `entra`. |
@@ -107,6 +107,12 @@ The settings, all of them identifiers or numbers and none of them a secret:
 | `CC_AZMCP_URL` | The Azure MCP Server's address, starting with `https://`. |
 | `CC_AZMCP_AUDIENCE` | `api://` followed by the client id of the Azure MCP Server's app registration. |
 | `CC_AZMCP_IDENTITY_CLIENT_ID` | The client id of Cloud Crawler's own managed identity. |
+
+`CC_AZMCP_AUDIENCE` must be exactly `api://` (in lower case) followed by the client id, which is a GUID (32
+hexadecimal digits in five groups, such as `00000000-0000-0000-0000-000000000004`). That is the Application ID URI
+Microsoft Entra suggests when you expose an API. A custom Application ID URI, such as `api://my-name` or an
+`https://` address, is refused at start-up: if the app registration uses one, change it to the suggested form, or
+the program will not start in this mode.
 
 Inside an Azure container app that has a managed identity, Azure itself provides two more values, `IDENTITY_ENDPOINT`
 and `IDENTITY_HEADER`

@@ -5,12 +5,23 @@ hosted server is started with over HTTP (ADR 0008), which the HTTP contract test
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from collections.abc import Mapping
 
 from mcp.client.stdio import StdioServerParameters
 
 PIN = "3.0.0"
+# Exactly the pinned version, optionally followed by `+` and build metadata, which is how the real server names its
+# build (`3.0.0+6369a8a7...`). `3.0.01`, `3.0.0-beta` and `30.0.0` are other versions.
+_PINNED = re.compile(r"3\.0\.0(\+[0-9A-Za-z.-]{1,128})?")
+
+
+def is_pinned_version(version: object) -> bool:
+    """True when `version` is what Azure MCP Server 3.0.0 reports. Every host asks this one function."""
+    return isinstance(version, str) and _PINNED.fullmatch(version) is not None
+
+
 NAMESPACES = ("advisor", "pricing", "policy", "group", "subscription", "wellarchitectedframework", "cloudarchitect")
 
 # Every tool the appliance may call. All are read-only, non-destructive and need no elicitation (the contract test

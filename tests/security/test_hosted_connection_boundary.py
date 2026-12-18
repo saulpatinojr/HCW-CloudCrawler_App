@@ -321,6 +321,8 @@ def test_the_hosted_connection_uses_no_cloud_sdk_and_no_credential_class():
     imported = set(re.findall(r"^(?:from|import)\s+([\w.]+)", identity, re.MULTILINE))
     assert imported == {
         "__future__",
+        "asyncio",
+        "json",
         "os",
         "time",
         "collections.abc",

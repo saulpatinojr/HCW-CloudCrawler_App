@@ -219,7 +219,7 @@ None of these is a secret. All are refused or checked at start-up, and the messa
 | `CC_AZMCP_AUDIENCE` | with `managed-identity` | `api://00000000-0000-0000-0000-000000000004` | The audience of the token: `api://` followed by the client id of the Azure MCP Server's app registration. |
 | `CC_AZMCP_IDENTITY_CLIENT_ID` | with `managed-identity` | `00000000-0000-0000-0000-000000000005` | The client id of the appliance's own user-assigned managed identity. |
 | `CC_AZMCP_CONNECT_TIMEOUT_SECONDS` | no | `5` | How long to wait for a connection. Default 5, from 1 to 30. |
-| `CC_AZMCP_READ_TIMEOUT_SECONDS` | no | `180` | How long to wait for an answer. Default 180, from 10 to 230 (Azure Container Apps allows one request 240 seconds). |
+| `CC_AZMCP_READ_TIMEOUT_SECONDS` | no | `180` | How long one request may take in all, from sending it to the last byte of its answer. Default 180, from 10 to 230 (Azure Container Apps allows one request 240 seconds). |
 
 The appliance refuses to start, with exit code 3 and one line that names the setting, when: the mode is `http` and
 the address is missing, is plain `http://` to anything but this computer, or carries a user name, a query or a
@@ -240,15 +240,25 @@ When `collection_run_azure` cannot reach the server, it answers an error that st
 
 | Code | What happened | What to check |
 | --- | --- | --- |
-| `server_unreachable` | Nothing answered at the address, or something that is not Azure MCP Server answered (a gateway error, a wrong path). The appliance tried to connect twice, one second apart. | The address in `CC_AZMCP_URL`; that the Azure MCP container is running. |
-| `server_timeout` | The server accepted the request and did not answer in time. | `CC_AZMCP_READ_TIMEOUT_SECONDS`; the Azure MCP container's own log. |
+| `server_unreachable` | Nothing answered at the address, or something that is not Azure MCP Server answered (a gateway error, a wrong path). When a run is starting, the appliance tries to connect a second time, one second later; a tool call in the middle of a run is tried once. | The address in `CC_AZMCP_URL`; that the Azure MCP container is running. |
+| `server_timeout` | The server did not finish its answer within `CC_AZMCP_READ_TIMEOUT_SECONDS`, counted for the whole answer. | `CC_AZMCP_READ_TIMEOUT_SECONDS`; the Azure MCP container's own log. |
 | `server_auth` | Azure MCP Server refused the appliance's sign-in. The appliance asked for a fresh token once and was refused again, or its identity does not hold the application role. | `CC_AZMCP_AUDIENCE`; that the role `Mcp.Tools.ReadWrite.All` is assigned to the appliance's identity. |
 | `identity_unavailable` | The container's identity endpoint gave no token, so nothing was sent to the server. | That the container app has the managed identity attached; `CC_AZMCP_IDENTITY_CLIENT_ID`. |
 | `server_version` | The server that answered is not Azure MCP Server 3.0.0, or did not say which version it is. | The Azure MCP image and its digest. |
+| `overloaded` | Another collection run was still using the connection after a wait of five seconds. The appliance has one connection and runs one collection at a time. | Wait for the other run to finish, then run it again. |
+
+The first five codes are the ones ADR 0008 names. `overloaded` was added when the connection was reviewed: without
+it, a second run would have waited for the first with no limit.
 
 When one tool fails in the middle of a run, the run records that tool's code and carries on with the next one. An
 observation that was not made is never filled in from an earlier one; a detector that needed it answers `unknown`,
-which lowers coverage and never the score. A tool call is never sent twice.
+which lowers coverage and never the score. The same goes for an answer the appliance cannot read or store (one that is
+not valid JSON, is nested thousands of levels deep, or says nothing at all): that tool is recorded as `tool_error` and
+the run carries on.
+
+A tool call is never run twice. The one request the appliance sends a second time is one the server answered `401`
+(sign-in refused): the server refused it before running anything, so sending it again with a fresh token cannot run a
+tool twice. A call that timed out or lost its connection may already have been run, so it is not sent again.
 
 ## Signing in with Microsoft Entra
 

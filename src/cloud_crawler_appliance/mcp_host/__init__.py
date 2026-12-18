@@ -9,7 +9,14 @@ the appliance holds one token in memory, for the Azure MCP application only, ask
 """
 
 from cloud_crawler_appliance.mcp_host.collect import collect
-from cloud_crawler_appliance.mcp_host.contract import ALLOWED_TOOLS, NAMESPACES, PIN, http_server_args, server_params
+from cloud_crawler_appliance.mcp_host.contract import (
+    ALLOWED_TOOLS,
+    NAMESPACES,
+    PIN,
+    http_server_args,
+    is_pinned_version,
+    server_params,
+)
 from cloud_crawler_appliance.mcp_host.errors import RUN_FAILURE_TEXT, HostError
 from cloud_crawler_appliance.mcp_host.host import (
     AzureMcpHost,
@@ -34,5 +41,6 @@ __all__ = [
     "collect",
     "evidence_from_result",
     "http_server_args",
+    "is_pinned_version",
     "server_params",
 ]

@@ -20,7 +20,7 @@ from cloud_crawler_appliance.mcp_host import ALLOWED_TOOLS, RUN_FAILURE_TEXT, Ho
 from cloud_crawler_appliance.mcp_host.collect import standard_sequence
 from cloud_crawler_appliance.mcp_host.contract import NAMESPACES, NEVER_PASSED_WHEN_HOSTED, http_server_args
 from cloud_crawler_appliance.mcp_host.host import OPEN_RETRY_DELAY_SECONDS, evidence_from_result
-from cloud_crawler_appliance.mcp_host.identity import REFRESH_MARGIN_SECONDS, ManagedIdentityTokens
+from cloud_crawler_appliance.mcp_host.identity import ManagedIdentityTokens
 from cloud_crawler_appliance.security import logging as logs
 
 SUBSCRIPTION = "00000000-0000-0000-0000-000000000001"
@@ -292,15 +292,19 @@ def test_a_server_that_names_no_version_is_refused(http_host, fake_azmcp, monkey
     assert code_of(opened(http_host())) == "server_version"
 
 
-def test_a_server_that_names_only_its_version_still_opens(http_host, fake_azmcp, monkeypatch):
+def test_a_server_that_gives_no_name_still_opens(http_host, fake_azmcp, monkeypatch):
     real = fake_azmcp._result
     monkeypatch.setattr(
         fake_azmcp,
         "_result",
-        lambda body: {"serverInfo": {"version": "3.0.0"}} if body["method"] == "initialize" else real(body),
+        lambda body: (
+            {"protocolVersion": "2025-06-18", "serverInfo": {"version": "3.0.0"}}
+            if body["method"] == "initialize"
+            else real(body)
+        ),
     )
     result = asyncio.run(one_call(http_host()))
-    assert (result.server_name, result.server_version, result.protocol_version) == ("", "3.0.0", "")
+    assert (result.server_name, result.server_version, result.protocol_version) == ("", "3.0.0", "2025-06-18")
 
 
 # --------------------------------------------------------------------------------------- the host: each error code
@@ -399,6 +403,7 @@ def test_every_new_code_has_a_sentence_for_a_person():
         "server_auth",
         "identity_unavailable",
         "server_version",
+        "overloaded",  # not one of ADR 0008's five: a second run that found the one connection in use
     }
     assert all("no evidence was written" in text for text in RUN_FAILURE_TEXT.values())
 
@@ -594,7 +599,7 @@ def test_a_token_is_kept_in_memory_until_shortly_before_it_expires(fake_identity
 
     async def run():
         first = await tokens.get()
-        now[0] += 3600 - REFRESH_MARGIN_SECONDS - 1
+        now[0] += 3600 - 300 - 1  # 300 written out: the margin itself is held by a test of its own
         again = await tokens.get()
         now[0] += 1  # inside the margin before expiry: asked again
         renewed = await tokens.get()

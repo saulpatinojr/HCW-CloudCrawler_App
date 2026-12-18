@@ -1,10 +1,11 @@
 # 0008. The App runs hosted on Azure Container Apps beside its own Azure MCP Server 3.0.0, under managed identities
 
-- **Status:** Proposed
-- **Date:** 2026-12-18
+- **Status:** Accepted
+- **Date:** 2026-12-18 (proposed and accepted the same day)
 - **Owners:** Hybrid Cloud Works owner (saulpatinojr)
 - **Issue:** none. The owner decided on 2026-12-18, in a working session, to build the hosted run and an appliance
-  image next. This record proposes how. It becomes Accepted when the owner accepts it on its pull request.
+  image next. This record says how. The owner accepted it as written on 2026-12-18, in a working session, with Azure
+  MCP Server's usage telemetry left on.
 
 > **Read this first: can Azure MCP Server 3.0.0 do what this design needs?** Yes, as far as it could be checked
 > without Azure. On 2026-12-18 the pinned package `@azure/mcp@3.0.0` was started with `--transport http` on this
@@ -344,7 +345,8 @@ them on 2026-12-18. The GitHub files were fetched the same day.
   ledger still records who asked for the run.
 - Azure MCP Server sends usage telemetry to Microsoft by default (fact 17). The owner-approved proposal (section 18.7)
   keeps it on, so this record keeps it on, with a deployment variable that turns it off
-  (`AZURE_MCP_COLLECT_TELEMETRY=false`). It is named here because it is a choice the owner may want to revisit.
+  (`AZURE_MCP_COLLECT_TELEMETRY=false`). It is named here because it is the owner's choice. **Owner decision,
+  2026-12-18:** telemetry stays on; the deployment variable that turns it off stays too.
 
 **What stays "not yet"**
 

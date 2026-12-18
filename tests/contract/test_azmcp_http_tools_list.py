@@ -40,6 +40,7 @@ from cloud_crawler_appliance.mcp_host.contract import (
     NEVER_PASSED_WHEN_HOSTED,
     PIN,
     http_server_args,
+    is_pinned_version,
 )
 from cloud_crawler_appliance.security import logging as logs
 
@@ -144,10 +145,10 @@ def test_tools_list_over_http_matches_the_same_pinned_snapshot(tmp_path):
             version, listed = asyncio.run(run(address))
     finally:
         logs.configure(silent=False)
-    assert version.startswith(PIN), version
+    assert is_pinned_version(version), version
     current = _snapshot_of([mcp_types.Tool.model_validate(tool) for tool in listed])
     expected = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
-    assert expected["serverVersion"].startswith(PIN)
+    assert is_pinned_version(expected["serverVersion"])
     assert set(current) == set(expected["tools"]), sorted(set(current) ^ set(expected["tools"]))
     for name, tool in current.items():
         assert tool == expected["tools"][name], f"contract of {name} over HTTP differs from the snapshot"

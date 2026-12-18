@@ -36,14 +36,28 @@ once, merge one before rebasing the next.
     `server_version`) with a sentence for a person, and writes no evidence. When one tool fails in the middle of a
     run, the run records that tool's code and carries on. Two things are tried a second time, once: opening the
     connection, one second later, when nothing answered at all; and a request the server answered `401`, after asking
-    for a fresh token. A tool call is never sent twice.
+    for a fresh token (the server refused that request before running anything, so sending it again cannot run a tool
+    twice). A tool call is never run twice: one that timed out or lost its connection is not sent again.
   - *What you see.* `GET /api/health` reports `azureConnectivity: http-managed-identity`. It says what is configured;
     it is not a live check. The health document is still flat (`id`, `version`, `edition` at the top level).
   - *The existing rules were tested for the new route:* every log line still goes through the content-free writer
     and carries only a code, a count and a duration; results are still redacted when they are stored, with the hash
     taken first; `collection_run_azure` is still the only tool marked `callsAzure: true`; and a second contract test
     starts the real Azure MCP Server 3.0.0 over HTTP on this computer's own address and compares its tools with the
-    same saved list as before. 174 tests were added.
+    same saved list as before. 276 tests were added, and each guard that keeps the token from going anywhere else
+    was broken on purpose once to see its test fail.
+  - *Nothing waits without limit, and no answer can break a run's record* (added after an independent review of the
+    first version). One request, from sending it to the last byte of its answer, may take at most
+    `CC_AZMCP_READ_TIMEOUT_SECONDS`, so a server that sends its answer a few bytes at a time is cut off
+    (`server_timeout`). The App holds one connection and runs one collection at a time: a second run waits five
+    seconds and then answers a sixth code, `overloaded`, which ADR 0008 does not name. An answer the App cannot read
+    or store (not valid JSON, nested thousands of levels deep, a number such as `NaN`, or nothing at all) is recorded
+    as `tool_error` for that one tool, and the run keeps its record and carries on. A server must report version
+    `3.0.0` exactly (build details after a `+` are allowed); before, anything that merely began with `3.0.0` passed,
+    in the `stdio` mode too. A server that describes itself in an odd shape is refused.
+  - *One behaviour changed in every mode, not only the new one.* When the engine refuses a result (for example more
+    rows than `CC_MAX_ROWS`), the run now records the engine's code for that tool and carries on. Before, the run
+    stopped with an internal error and left the evidence of the earlier tools behind with no run record.
   - *What was not done, plainly.* No token was ever asked from a real managed identity, no call to Azure was made,
     and the container image was never run. The image and the deployment code that would run this in Azure are the
     next piece of work, so there is nowhere hosted to switch it on yet. `VALIDATION.md` lists what ran and what did
@@ -55,10 +69,11 @@ once, merge one before rebasing the next.
     `docs/whats-new-upstream.md` needs no entry.
   - Where to read more: the README ("Connecting to a hosted Azure MCP Server"), `docs/configuration.md`,
     `docs/troubleshooting.md` (the five codes), `docs/known-limitations.md` and `.env.example`.
-- **A proposed decision record for running the App hosted: [ADR 0008](docs/adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md).**
+- **A decision record for running the App hosted, accepted by the owner on 2026-12-18: [ADR 0008](docs/adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md).**
   A decision record writes down a choice and why it was made. On 2026-12-18 the owner decided to build the hosted run
-  (the App reaching Azure with no person signed in) and a published appliance image next; this record proposes how, and
-  it changes no code, workflow or infrastructure. In short: two container apps in one Azure Container Apps environment,
+  (the App reaching Azure with no person signed in) and a published appliance image next; this record says how, and
+  it changes no code, workflow or infrastructure. The owner accepted it as written on 2026-12-18, with Azure MCP
+  Server's usage telemetry left on (the setting that turns it off stays). In short: two container apps in one Azure Container Apps environment,
   the appliance and Microsoft's Azure MCP Server 3.0.0 image unchanged and pinned by digest; the appliance calls it over
   HTTP; each app has its own managed identity (an identity Azure gives a running resource, with no password to store),
   and only the Azure MCP one can read Azure, with the built-in Reader role; the image is published as

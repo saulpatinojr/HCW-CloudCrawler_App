@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -29,10 +30,12 @@ from cloud_crawler_core.models import (
     SourceType,
     Subject,
 )
+from cloud_crawler_core.normalize import IngestionError
 from mcp.client import Client
 
-from cloud_crawler_appliance.mcp_host.contract import ALLOWED_TOOLS, PIN, server_params
+from cloud_crawler_appliance.mcp_host.contract import ALLOWED_TOOLS, PIN, is_pinned_version, server_params
 from cloud_crawler_appliance.mcp_host.errors import (
+    OVERLOADED,
     SERVER_AUTH,
     SERVER_TIMEOUT,
     SERVER_UNREACHABLE,
@@ -94,7 +97,7 @@ class StdioAzureMcpHost(AzureMcpHost):
         client = Client(self._params, read_timeout_seconds=self._timeout)
         await client.__aenter__()
         info = client.server_info
-        if info is None or not info.version.startswith(PIN):
+        if info is None or not is_pinned_version(info.version):
             await client.__aexit__(None, None, None)
             raise HostError("server_version", f"Azure MCP Server is not {PIN}")
         self._client = client
@@ -131,6 +134,15 @@ PROTOCOL_VERSION_HEADER = "MCP-Protocol-Version"
 OPEN_RETRY_DELAY_SECONDS = 1.0
 # One answer is one tool result. This bounds what is read into memory before `max_rows` is applied at ingest.
 MAX_ANSWER_BYTES = 32 * 1024 * 1024
+# The appliance holds one connection, used by one run at a time. A second run waits this long for the first to
+# finish, then answers `overloaded` instead of waiting without limit.
+BUSY_WAIT_SECONDS = 5.0
+# What the server says about itself is kept in evidence and sent back in a header, so its shape is checked.
+_PROTOCOL_VERSION = re.compile(r"\d{4}-\d{2}-\d{2}")
+MAX_SERVER_NAME_CHARS = 200
+# Server-sent events end a line with CR LF, LF or CR, and nothing else (the HTML standard, "Parsing an event
+# stream"). `str.splitlines` would also split on characters that may sit inside a JSON string.
+_EVENT_LINE_END = re.compile(r"\r\n|\n|\r")
 
 
 class _NoAnswer(HostError):
@@ -142,22 +154,33 @@ class _UnusableAnswer(Exception):
     host was opening, `tool_error` for a tool call."""
 
 
+def _not_a_number(name: str) -> Any:
+    # `NaN` and `Infinity` are not JSON. Python's parser accepts them unless told otherwise.
+    raise ValueError(name)
+
+
+def _loads(text: str) -> Any:
+    return json.loads(text, parse_constant=_not_a_number)
+
+
 def _message_for(body: bytes, content_type: str, request_id: int) -> dict[str, Any]:
     """The JSON-RPC message that answers `request_id`, from a JSON body or from a server-sent event stream (lines
     starting `data:`; one event may span several of them)."""
     candidates: list[Any] = []
     try:
+        text = body.decode("utf-8").removeprefix("\ufeff")  # a leading byte-order mark is allowed and dropped
         if content_type.startswith("text/event-stream"):
             data: list[str] = []
-            for line in body.decode("utf-8").splitlines() + [""]:
+            for line in [*_EVENT_LINE_END.split(text), ""]:
                 if line.startswith("data:"):
                     data.append(line[5:].removeprefix(" "))
                 elif not line and data:
-                    candidates.append(json.loads("\n".join(data)))
+                    candidates.append(_loads("\n".join(data)))
                     data = []
         else:
-            candidates.append(json.loads(body))
-    except ValueError:
+            candidates.append(_loads(text))
+    except ValueError, RecursionError:
+        # RecursionError: an answer nested thousands of levels deep, which the parser gives up on.
         raise _UnusableAnswer from None
     for message in candidates:
         if isinstance(message, dict) and message.get("id") == request_id and isinstance(message.get("result"), dict):
@@ -174,7 +197,11 @@ class HttpAzureMcpHost(AzureMcpHost):
     container's identity endpoint (`identity.py`); the token never leaves memory.
 
     What it tries twice, and only these: opening, after one second, when nothing answered at all; and a request
-    answered `401`, after asking for a fresh token. A tool call that reached the server is never repeated.
+    answered `401`, after asking for a fresh token. A `401` means the server refused the request before running it,
+    so sending it again cannot run a tool twice. A tool call the server may have run is never sent again.
+
+    What is bounded: one request, from sending it to the last byte of its answer, takes at most the read timeout;
+    and a second run waits `BUSY_WAIT_SECONDS` for the first to finish, then answers `overloaded`.
 
     Every failure is a `HostError` with a fixed code (`errors.py`). Its log events carry a code, a count and a
     duration; never the address, the audience, a token, an argument or a result."""
@@ -191,6 +218,7 @@ class HttpAzureMcpHost(AzureMcpHost):
         read_timeout_seconds: float = 180,
         transport: httpx2.AsyncBaseTransport | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        busy_wait_seconds: float = BUSY_WAIT_SECONDS,
     ) -> None:
         if (auth == "managed-identity") != (tokens is not None):
             raise ValueError("managed-identity needs a token source, and none must not have one")
@@ -201,6 +229,10 @@ class HttpAzureMcpHost(AzureMcpHost):
         self._timeout = httpx2.Timeout(
             read_timeout_seconds, connect=connect_timeout_seconds, pool=connect_timeout_seconds
         )
+        # The per-read timeout above restarts with every chunk, so a server that sends a few bytes now and then
+        # would never trip it. This one is for the whole request: sent, answered and read.
+        self._request_seconds = float(read_timeout_seconds)
+        self._busy_wait_seconds = busy_wait_seconds
         self._transport = transport  # tests hand in a fake server; nothing else uses it
         self._sleep = sleep
         self._client: httpx2.AsyncClient | None = None
@@ -241,8 +273,13 @@ class HttpAzureMcpHost(AzureMcpHost):
         )
 
     async def __aenter__(self) -> HttpAzureMcpHost:
-        await self._busy.acquire()
         started = time.monotonic()
+        try:
+            async with asyncio.timeout(self._busy_wait_seconds):
+                await self._busy.acquire()
+        except TimeoutError:
+            self._log(opened=False, status=OVERLOADED, attempts=0, started=started)
+            raise HostError(OVERLOADED, "another collection run is using the Azure MCP connection") from None
         attempts = 0
         try:
             # trust_env=False: requests never go through a proxy named in the environment, which would be handed
@@ -250,28 +287,39 @@ class HttpAzureMcpHost(AzureMcpHost):
             self._client = httpx2.AsyncClient(
                 transport=self._transport, timeout=self._timeout, trust_env=False, follow_redirects=False
             )
-            if self._tokens is not None:
-                await self._tokens.get()  # before any request: no token, nothing is sent to the server
             while True:
                 attempts += 1
                 try:
+                    # `_request` asks for the token before it sends anything: no token, nothing reaches the server.
                     info = await self._initialize()
                     break
                 except _NoAnswer:
                     if attempts > 1:
                         raise
                     await self._sleep(OPEN_RETRY_DELAY_SECONDS)
-            version = info.get("serverInfo", {}).get("version") if isinstance(info.get("serverInfo"), dict) else None
-            if not isinstance(version, str) or not version.startswith(PIN):
+            server = info.get("serverInfo")
+            version = server.get("version") if isinstance(server, dict) else None
+            if not is_pinned_version(version):
                 raise HostError(SERVER_VERSION, f"Azure MCP Server is not {PIN}")
             protocol = info.get("protocolVersion")
-            name = info["serverInfo"].get("name")
+            name = server.get("name", "")
+            if (
+                not isinstance(protocol, str)
+                or _PROTOCOL_VERSION.fullmatch(protocol) is None
+                or not isinstance(name, str)
+                or len(name) > MAX_SERVER_NAME_CHARS
+                or not name.isprintable()
+            ):
+                # A server that describes itself in a shape Azure MCP Server 3.0.0 never uses is not shown to be it.
+                raise HostError(SERVER_VERSION, f"Azure MCP Server is not {PIN}")
             self._server_version = version
-            self._server_name = name if isinstance(name, str) else ""
-            self._protocol_version = protocol if isinstance(protocol, str) else ""
+            self._server_name = name
+            self._protocol_version = protocol
         except BaseException as exc:
-            await self._close()
-            self._busy.release()
+            try:
+                await self._close()
+            finally:
+                self._busy.release()
             if isinstance(exc, HostError):
                 self._log(opened=False, status=exc.code, attempts=attempts, started=started)
             raise
@@ -279,8 +327,10 @@ class HttpAzureMcpHost(AzureMcpHost):
         return self
 
     async def __aexit__(self, *exc: object) -> None:
-        await self._close()
-        self._busy.release()
+        try:
+            await self._close()
+        finally:
+            self._busy.release()  # whatever closing did, the next run must not wait for this one forever
 
     async def _close(self) -> None:
         client, self._client = self._client, None
@@ -337,7 +387,10 @@ class HttpAzureMcpHost(AzureMcpHost):
         if token is not None:
             headers = {**headers, "Authorization": f"Bearer {token}"}
         try:
-            async with self._client.stream("POST", self._url, json=payload, headers=headers) as response:
+            async with (
+                asyncio.timeout(self._request_seconds),  # the whole request, however slowly the answer arrives
+                self._client.stream("POST", self._url, json=payload, headers=headers) as response,
+            ):
                 body = bytearray()
                 if 200 <= response.status_code < 300:  # the body of a refusal is never read, logged or repeated
                     async for chunk in response.aiter_bytes():
@@ -348,7 +401,7 @@ class HttpAzureMcpHost(AzureMcpHost):
         # `from None` throughout: the library's exception text can name the address, and must not travel with ours.
         except httpx2.ConnectError, httpx2.ConnectTimeout:
             raise _NoAnswer(SERVER_UNREACHABLE, "Azure MCP Server could not be reached") from None
-        except httpx2.TimeoutException:
+        except httpx2.TimeoutException, TimeoutError:
             raise HostError(SERVER_TIMEOUT, "Azure MCP Server did not answer in time") from None
         except httpx2.HTTPError, httpx2.InvalidURL, OSError:
             raise _NoAnswer(SERVER_UNREACHABLE, "Azure MCP Server could not be reached") from None
@@ -377,23 +430,32 @@ class HttpAzureMcpHost(AzureMcpHost):
         try:
             try:
                 result = await self._request("tools/call", {"name": tool, "arguments": dict(arguments)})
-            except _UnusableAnswer:
+                content = result.get("content")
+                structured = result.get("structuredContent")
+                text = "".join(
+                    item["text"]
+                    for item in (content if isinstance(content, list) else [])
+                    if isinstance(item, dict) and isinstance(item.get("text"), str)
+                )
+                is_error = result.get("isError") is True
+                if structured is None and not text and not is_error:
+                    # An answer that says nothing is not an observation, so it is not stored as one.
+                    raise _UnusableAnswer
+            except HostError:
+                raise
+            except Exception:  # noqa: BLE001 - the boundary: whatever a server's answer breaks, the code is fixed
+                # `_UnusableAnswer`, and anything unforeseen in reading what a server sent. Cancellation and a
+                # keyboard interrupt are not `Exception`, so they pass through untouched.
                 raise HostError("tool_error", f"{tool} answered an error") from None
         except HostError as exc:
             self._log(tool=tool, status=exc.code, started=started)
             raise
-        content = result.get("content")
-        is_error = result.get("isError") is True
         self._log(tool=tool, status="tool_error" if is_error else "ok", started=started)
         return ToolResult(
             tool=tool,
             arguments=dict(arguments),
-            structured=result.get("structuredContent"),
-            text="".join(
-                item["text"]
-                for item in (content if isinstance(content, list) else [])
-                if isinstance(item, dict) and isinstance(item.get("text"), str)
-            ),
+            structured=structured,
+            text=text,
             server_name=self._server_name,
             server_version=self._server_version,
             protocol_version=self._protocol_version,
@@ -494,15 +556,23 @@ def evidence_from_result(
         identityMode=identity_mode,
         actorId=actor_hash,
     )
-    return ingest(
-        kind=EvidenceKind.AZURE_MCP_RESULT,
-        evidence_class=EvidenceClass.OBSERVED,
-        payload=result.structured if result.structured is not None else {"content": result.text},
-        subject=subject,
-        provenance=provenance,
-        authenticated=True,
-        now=now,
-        collection_run_id=collection_run_id,
-        max_rows=max_rows,
-        ttl_override=ttl_override,
-    )
+    try:
+        return ingest(
+            kind=EvidenceKind.AZURE_MCP_RESULT,
+            evidence_class=EvidenceClass.OBSERVED,
+            payload=result.structured if result.structured is not None else {"content": result.text},
+            subject=subject,
+            provenance=provenance,
+            authenticated=True,
+            now=now,
+            collection_run_id=collection_run_id,
+            max_rows=max_rows,
+            ttl_override=ttl_override,
+        )
+    except IngestionError as exc:
+        # The engine refused the result (too many rows, a row without its id). The run records the engine's own
+        # code for this tool and goes on, exactly as it does when the tool itself fails.
+        raise HostError(exc.code, f"{result.tool} gave a result that cannot be stored") from None
+    except RecursionError:
+        # A result nested so deeply that hashing or redacting it runs out of stack. Nothing was stored.
+        raise HostError("tool_error", f"{result.tool} gave a result that cannot be stored") from None

@@ -14,6 +14,8 @@ Neither is the value of `IDENTITY_HEADER`.
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import time
 from collections.abc import Callable, Mapping
@@ -30,8 +32,11 @@ IDENTITY_API_VERSION = "2019-08-01"
 # The endpoint is local to the container, so it answers quickly or not at all.
 IDENTITY_CONNECT_TIMEOUT_SECONDS = 5
 IDENTITY_READ_TIMEOUT_SECONDS = 10
-# A token is dropped this long before it expires, so one is never sent that runs out during a call (a call may wait
-# up to CC_AZMCP_READ_TIMEOUT_SECONDS, 230 at most).
+# The whole request, however slowly the answer arrives.
+IDENTITY_TOTAL_TIMEOUT_SECONDS = 20
+# A token is dropped this long before it expires, so one is never sent that runs out during a call. A call may take
+# up to CC_AZMCP_CONNECT_TIMEOUT_SECONDS plus CC_AZMCP_READ_TIMEOUT_SECONDS (30 and 230 at most), and a test holds
+# this number above that sum.
 REFRESH_MARGIN_SECONDS = 300
 MAX_TOKEN_CHARS = 16_384
 MAX_RESPONSE_BYTES = 65_536
@@ -88,10 +93,13 @@ class ManagedIdentityTokens:
         try:
             # trust_env=False: the request never goes through a proxy named in the environment, which would be
             # handed the identity header. Redirects are not followed, for the same reason.
-            async with httpx2.AsyncClient(
-                transport=self._transport, timeout=timeout, trust_env=False, follow_redirects=False
-            ) as client:
-                response = await client.get(
+            async with (
+                httpx2.AsyncClient(
+                    transport=self._transport, timeout=timeout, trust_env=False, follow_redirects=False
+                ) as client,
+                asyncio.timeout(IDENTITY_TOTAL_TIMEOUT_SECONDS),
+                client.stream(
+                    "GET",
                     endpoint,
                     params={
                         "resource": self._audience,
@@ -99,14 +107,22 @@ class ManagedIdentityTokens:
                         "client_id": self._client_id,
                     },
                     headers={IDENTITY_HEADER_NAME: header, "Accept": "application/json"},
-                )
-        except httpx2.HTTPError, httpx2.InvalidURL, ValueError, OSError:
+                ) as response,
+            ):
+                if response.status_code != 200:  # the body of a refusal is never read
+                    raise _unavailable()
+                raw = bytearray()
+                async for chunk in response.aiter_bytes():
+                    raw += chunk
+                    if len(raw) > MAX_RESPONSE_BYTES:  # the limit is applied while reading, not afterwards
+                        raise _unavailable()
+        except HostError:
+            raise
+        except httpx2.HTTPError, httpx2.InvalidURL, ValueError, OSError:  # OSError includes TimeoutError
             raise _unavailable() from None
-        if response.status_code != 200 or len(response.content) > MAX_RESPONSE_BYTES:
-            raise _unavailable()
         try:
-            body = response.json()
-        except ValueError:
+            body = json.loads(raw)
+        except ValueError, RecursionError:
             raise _unavailable() from None
         token = body.get("access_token") if isinstance(body, dict) else None
         if not isinstance(token, str) or not _usable_token(token):
@@ -132,5 +148,5 @@ def _expiry(value: object) -> float:
     treated as already expired: the token is used for the request at hand and asked for again next time."""
     try:
         return float(int(str(value)))
-    except ValueError:
+    except ValueError, OverflowError:  # OverflowError: hundreds of digits, too large for a float
         return 0.0
