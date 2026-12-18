@@ -894,3 +894,29 @@ A review of the first commit found one serious fault and several gaps in the tes
 **Still true after the fixes:** no image was built, pushed or signed; the workflow has never run on GitHub; nothing
 was deployed; no call was made to Azure or to Docker Hub. The Docker ruleset screen in the README is described from
 the owner's screenshots of the sibling connection, not from a page opened in the session.
+
+## Ran for the preparation of release 0.2.0
+
+> **What this section does not show.** Nothing was released. No tag was pushed, no workflow was started, no image was
+> built or published, and no call to Azure or to Docker Hub was made. The dry runs of `publish-core.yml` and
+> `publish-images.yml` on GitHub, and `scripts/pre-tag-check.py` (it reads those runs), come after this change is
+> merged and are not recorded here.
+
+Run on 2026-12-18 on the release branch, with uv 0.13.17 (the workflows install 0.13.8).
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Lock file | `uv lock`, then `bash scripts/export-lockfiles.sh` | Two lines of `uv.lock` changed, the `version` of `cloud-crawler-appliance` and of `cloud-crawler-core` (0.1.1 to 0.2.0). Nothing else moved, so the newer uv made no difference. `requirements.lock.txt` came out identical and is not part of the change. |
+| Dependency resolution | `uv sync --all-packages` | Exit 0. |
+| Lint and format | `uv run ruff check . && uv run ruff format --check .` | `All checks passed!`; 106 files already formatted. |
+| Lockfile export, image pins | `bash scripts/check-lockfiles.sh`, `bash scripts/check-versions.sh` | `lockfile export matches uv.lock`; two `ok FROM python:3.15.3-slim-trixie@...` lines and the `ok azure_mcp_image_ref default` line. |
+| Release version guard | `uv run python scripts/check-release-version.py` | `release version consistent: 0.2.0`. |
+| The checks a tag runs | `uv run python scripts/check-release-version.py --rehearse` | `release version consistent: 0.2.0, tag v0.2.0` (the changelog section, its date, an empty Unreleased section, and no existing tag `v0.2.0` in the clone). |
+| Unit, security, acceptance | `uv run pytest -q --cov=packages --cov=src` | 3193 passed, 3 deselected (the `azmcp` contract tests); coverage 98.47 percent against the 96 percent gate. No test needed a change: none pins the current version. |
+| Azure MCP 3.0.0 contract | `make test-contract` | 3 passed in 11.17 s. Each test stopped the server it started (the process list was the same before and after). |
+| Documentation site | `uv run python scripts/build-pages.py` | `built 26 pages in _site; every internal link and fragment resolves`. |
+| Engine wheel, as the `build` job makes it | `uv build --no-create-gitignore --package cloud-crawler-core --out-dir <scratch>/dist`, `check-release-version.py --rehearse --dist <scratch>/dist --notes-out <scratch>/notes.md`, `python -I scripts/verify-core-wheel.py` on the wheel, and the CycloneDX export | `cloud_crawler_core-0.2.0-py3-none-any.whl` and `cloud_crawler_core-0.2.0.tar.gz`, nothing else; `wheel verified: ... 25 files, requires ['Requires-Dist: pydantic<3,>=2.14']`; the wheel's metadata says `Version: 0.2.0`, `Requires-Python: <3.16,>=3.15.2`, `License-File: LICENSE`; the release notes file holds the 0.2.0 section; the SBOM export exited 0. |
+| Engine code since `v0.1.1` | `git diff v0.1.1..HEAD -- packages/cloud-crawler-core/src` | Two files: the version constant in `__init__.py`, and one word in a comment in `redaction.py` ("requires 3.14" became "requires 3.15"). No line of code that runs differs. Outside `src`, the package's `pyproject.toml` moved the Python floor to 3.15.2 and added the licence file. |
+
+Not run: the workflow linters and the Terraform checks (no workflow, script or Terraform file changed), a Docker image
+build, and anything on GitHub.
