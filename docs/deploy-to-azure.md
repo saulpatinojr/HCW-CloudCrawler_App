@@ -47,11 +47,22 @@ on. To turn it off, add the line `azure_mcp_telemetry_enabled = false` to the fi
 - **Tools on your computer:** [Terraform](https://developer.hashicorp.com/terraform/install) 1.11 or later, the
   [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli-windows), and git. The commands are for
   PowerShell 7.
-- **Rights on your own account.** On each subscription the appliance may read, and on the subscription the
-  resources go in, you need the right to assign roles: **Owner** or **User Access Administrator**
-  ([Azure built-in roles](https://learn.microsoft.com/azure/role-based-access-control/built-in-roles)). In your
-  directory you need the right to create an app registration and to assign its application role. Which directory
-  role is the smallest that allows that **was not verified**; an administrator of the directory can do both.
+- **Rights on your own account, in Azure.** On the subscription the resources go in you need to create resources
+  and to assign roles: **Owner**, or **Contributor** together with **User Access Administrator**. On each other
+  subscription the appliance may read you need only the right to assign roles: **Owner** or **User Access
+  Administrator** ([Azure built-in roles](https://learn.microsoft.com/azure/role-based-access-control/built-in-roles)).
+- **Rights on your own account, in the directory (Microsoft Entra).** The deployment creates an app registration and
+  gives its application role to a managed identity. Two Microsoft pages say which directory roles can do that.
+  Creating a registration needs at least **Application Developer** where the directory does not let every user
+  register applications
+  ([Least privileged roles by task](https://learn.microsoft.com/entra/identity/role-based-access-control/delegate-by-task)).
+  Granting an application role to a service principal (a managed identity is one) is supported for **Cloud
+  Application Administrator** and **Application Administrator**, among others
+  ([Grant an appRoleAssignment to a service principal](https://learn.microsoft.com/graph/api/serviceprincipal-post-approleassignments?view=graph-rest-1.0#permissions)).
+  So **Cloud Application Administrator** covers both. **Not verified:** this was read from those pages on
+  2026-12-18 and never tried, and whether a smaller role is enough for the grant (for example being the owner of
+  the registration the deployment has just created) was not checked. If step 8 stops at the role assignment with an
+  "insufficient privileges" message, this is the cause.
 
 ## Steps
 

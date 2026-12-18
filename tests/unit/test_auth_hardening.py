@@ -141,7 +141,13 @@ def test_no_workflow_or_script_sets_the_opt_out_except_the_lab_image_smoke_test(
     script = (ROOT / "scripts" / "image-proofs.sh").read_text(encoding="utf-8")
     code = [line for line in script.splitlines() if OPEN in line and not line.lstrip().startswith("#")]
     assert len(code) == 1, "the opt-out is set on exactly one command of the proofs"
-    assert "docker run -d" in code[0] and '-p "127.0.0.1:${LAB_PORT}:8080"' in code[0] and f"-e {OPEN}=true" in code[0]
+    assert "docker run -d" in code[0] and f"-e {OPEN}=true" in code[0]
+    # Exactly one published port, and it is on this computer's own address: no second `-p`, no `--publish`, no
+    # `--network host` and no `-P` can put the open server on another address.
+    ports = re.findall(r"(?:^|\s)(?:-p|--publish)[=\s]+(\S+)", code[0])
+    assert ports == ['"127.0.0.1:${LAB_PORT}:8080"'], ports
+    assert not re.search(r"(?:^|\s)(?:-P|--publish-all|--network|--net)(?:[=\s]|$)", code[0])
+    assert "0.0.0.0" not in code[0]
 
 
 # ------------------------------------------------------------------------------------------- the role setting

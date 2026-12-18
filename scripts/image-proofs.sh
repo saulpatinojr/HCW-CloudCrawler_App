@@ -6,7 +6,8 @@
 # Usage:   bash scripts/image-proofs.sh IMAGE
 #   IMAGE is an image already in the local Docker (for example hcw-cloud-crawler-appliance:dev after `make image`).
 #
-# What it needs: Docker, bash and curl. It starts containers on this computer's own address only (127.0.0.1), uses
+# What it needs: Docker, bash, curl and `timeout` (GNU coreutils; Git Bash has it). It starts containers on this
+# computer's own address only (127.0.0.1), uses
 # placeholder ids, calls nothing outside this computer, and removes every container it started.
 #
 # The proofs, in order. Each prints one "ok" line; the first that fails stops the script with exit 1.
@@ -34,6 +35,8 @@ VERSIONS="infrastructure/docker/versions.env"
 # Host ports for the two containers that are started; change them with the variables if they are taken.
 LAB_PORT="${CC_PROOF_LAB_PORT:-18080}"
 ENTRA_PORT="${CC_PROOF_ENTRA_PORT:-18081}"
+# How long a container that must refuse to start may take to stop, in seconds.
+REFUSAL_SECONDS="${CC_PROOF_REFUSAL_SECONDS:-60}"
 # How many times /api/health is asked, one second apart, before a start counts as failed.
 HEALTH_TRIES="${CC_PROOF_HEALTH_TRIES:-20}"
 
@@ -53,13 +56,21 @@ trap cleanup EXIT
 
 command -v docker >/dev/null 2>&1 || fail "docker was not found on PATH"
 command -v curl >/dev/null 2>&1 || fail "curl was not found on PATH"
+command -v timeout >/dev/null 2>&1 || fail "timeout was not found on PATH (it is part of GNU coreutils and of Git Bash)"
 docker image inspect "$IMAGE" >/dev/null 2>&1 || fail "image '$IMAGE' is not in the local Docker"
 
-# The exit code of a container that is expected to stop by itself.
+# The exit code of a container that is expected to stop by itself. A refusal happens at once, so a container that is
+# still running after REFUSAL_SECONDS did not refuse: `timeout` then stops waiting and answers 124, which is not 3, so
+# the proof fails instead of hanging the job. The container is named so that one left running can be removed.
 exit_code_of() {
-  local code=0
-  docker run --rm "$@" >/dev/null 2>&1 || code=$?
+  local code=0 name="cc-proof-refusal-$$-${RANDOM}"
+  timeout "$REFUSAL_SECONDS" docker run --rm --name "$name" "$@" >/dev/null 2>&1 || code=$?
+  if [ "$code" != "3" ]; then docker rm -f "$name" >/dev/null 2>&1 || true; fi
   printf '%s' "$code"
+}
+# What an exit code other than 3 means, in words.
+not_refused() {
+  if [ "$1" = "124" ]; then printf 'was still running after %s seconds (it did not refuse)' "$REFUSAL_SECONDS"; else printf 'exited %s, not 3' "$1"; fi
 }
 wait_for_health() {
   local port="$1"
@@ -102,10 +113,10 @@ ok "no cloud SDK can be imported"
 
 # 5 and 6. The two start-up refusals. Exit 3 is the appliance's own refusal; any other code is a different failure.
 code="$(exit_code_of -e AZURE_CLIENT_SECRET=x "$IMAGE")"
-[ "$code" = "3" ] || fail "with AZURE_CLIENT_SECRET present the image exited ${code}, not 3 (the start-up refusal)"
+[ "$code" = "3" ] || fail "with AZURE_CLIENT_SECRET present the image $(not_refused "$code") (the start-up refusal)"
 ok "refused to start with a client secret in the environment (exit 3)"
 code="$(exit_code_of "$IMAGE")"
-[ "$code" = "3" ] || fail "with no sign-in and no opt-out the image exited ${code}, not 3 (it listens on every address)"
+[ "$code" = "3" ] || fail "with no sign-in and no opt-out the image $(not_refused "$code") (it listens on every address)"
 ok "refused to start without sign-in (exit 3)"
 
 # 7. The lab path: the explicit opt-out is the only way to start the image without sign-in.

@@ -199,7 +199,7 @@ def test_the_tag_step_can_only_run_after_the_scan_and_the_signature_verification
     assert order == sorted(order) and len(set(order)) == len(order), (
         "push by digest, pull that digest, prove it, scan it, sign it, verify it, and only then tag it"
     )
-    assert CODE.count("imagetools create") == 1, "one place gives a digest its tags"
+    assert order[-1] == len(steps_of("publish")) - 2, "tagging is the last step before the summary"
     for step in steps_of("publish")[: order[-1] + 1]:
         assert "continue-on-error" not in step and not re.search(r"(?m)^        if:", step), (
             "no step before the tag may be skipped or allowed to fail"
@@ -209,9 +209,66 @@ def test_the_tag_step_can_only_run_after_the_scan_and_the_signature_verification
 
 def test_the_tag_step_tags_the_verified_digest_without_a_rebuild():
     tag = steps_of("publish")[index_of("publish", "docker buildx imagetools create")]
-    assert '--tag "${IMAGE}:${REF_NAME}" --tag "${IMAGE}:sha-${GITHUB_SHA::7}" "${IMAGE}@${DIGEST}"' in tag
+    commands = [line.strip() for line in tag.splitlines() if line.strip().startswith("docker ")]
+    assert commands == [
+        'docker buildx imagetools create --tag "${IMAGE}:${REF_NAME}" "${IMAGE}@${DIGEST}"',
+        'docker buildx imagetools create --tag "${IMAGE}:sha-${GITHUB_SHA::7}" "${IMAGE}@${DIGEST}"',
+    ], "the version tag first and on its own (once it exists a re-run is refused), then the commit tag"
+    assert CODE.count("imagetools create") == 2, "one step gives a digest its tags"
+    assert "set -euo pipefail" in tag
     assert "DIGEST: ${{ steps.build.outputs.digest }}" in tag
     assert "latest" not in CODE, "no floating tag is ever created"
+
+
+# The steps that guard a publish, and the exact command each must run. A gate that ends in `|| true` is not a gate.
+GATES = {
+    "publish": {
+        "This version is not already published": 'bash scripts/refuse-published-tag.sh "${IMAGE}:${REF_NAME}"',
+        "Start-up proofs on the pushed digest": 'bash scripts/image-proofs.sh "$CANDIDATE"',
+        "Trivy scan of the pushed digest": 'bash scripts/scan-image.sh "$CANDIDATE"',
+        "Sign the digest with cosign": 'bash scripts/sign-image.sh "${IMAGE}@${DIGEST}"',
+        "Verify the signature and the provenance": 'bash scripts/verify-signed-image.sh "${IMAGE}@${DIGEST}"',
+        "The tag, the versions and the changelog agree": (
+            'python scripts/check-release-version.py --tag "$REF_NAME" --ancestor-of origin/main'
+        ),
+    },
+    "dry-run": {
+        "Start-up proofs (refusals": 'bash scripts/image-proofs.sh "$CANDIDATE"',
+        "Trivy scan of the image": 'bash scripts/scan-image.sh "$CANDIDATE"',
+        "Every place that names the release version agrees": "python scripts/check-release-version.py",
+    },
+}
+
+
+@pytest.mark.parametrize(("job", "title"), [(job, title) for job, gates in GATES.items() for title in gates])
+def test_each_gate_step_runs_exactly_its_command_and_nothing_that_softens_it(job, title):
+    step = steps_of(job)[index_of(job, f"- name: {title}")]
+    runs = re.findall(r"(?m)^        run: (.*)$", step)
+    assert runs == [GATES[job][title]], f"{job}: the step {title!r} must run exactly this one command"
+    assert "run: |" not in step and "shell:" not in step, "a one-line command, in the default (fail-fast) shell"
+    for softener in ("continue-on-error", "||", "; true", "set +e", "|| :", "exit 0"):
+        assert softener not in step, f"{softener!r} would let the step pass when its command fails"
+    assert not re.search(r"(?m)^        if:", step), "a gate is never conditional"
+
+
+def test_no_step_of_the_workflow_can_swallow_a_failure():
+    for softener in ("||", "set +e", "; true", "continue-on-error", "|| true", "exit 0"):
+        assert softener not in CODE, f"{softener!r} does not belong in a workflow that publishes"
+    for block in re.findall(r"(?m)^        run: \|\n((?:          .*\n|\n)+)", CODE):
+        assert block.splitlines()[0].strip() == "set -euo pipefail", "every multi-line script fails fast"
+    for step in steps_of("publish"):
+        assert not re.search(r"(?m)^        if:", step), "no step of the publishing job is conditional"
+
+
+def test_a_version_that_is_already_published_stops_the_job_before_anything_is_built():
+    guard = index_of("publish", "scripts/refuse-published-tag.sh")
+    step = steps_of("publish")[guard]
+    assert 'env: { REF_NAME: "${{ github.ref_name }}" }' in step, "the tag arrives through env, never inline"
+    assert "${{" not in next(line for line in step.splitlines() if "run:" in line)
+    first_login = min(n for n, s in enumerate(steps_of("publish")) if "docker/login-action@" in s)
+    build = index_of("publish", "push-by-digest=true")
+    assert first_login < guard < build, "after the first login and before the build: nothing is pushed first"
+    assert CODE.count("refuse-published-tag.sh") == 1 and "refuse-published-tag.sh" not in "".join(steps_of("dry-run"))
 
 
 def test_the_proofs_and_the_scan_run_on_the_pushed_digest_itself():
@@ -283,6 +340,8 @@ def test_the_summary_prints_the_digest_to_deploy_and_how_to_verify_it():
 
 
 # --- the scripts, run against stand-ins ---------------------------------------------------------------------------
+
+needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="jq not on PATH")
 
 GITHUB = {
     "GITHUB_SERVER_URL": "https://github.com",
@@ -390,7 +449,11 @@ if [[ "$args" == *"command -v node"* ]]; then exit "${FAKE_NODE_EXIT:-1}"; fi
 if [[ "$args" == *"command -v npx"* ]]; then exit "${FAKE_NPX_EXIT:-1}"; fi
 if [[ "$args" == *"importlib.util"* ]]; then exit "${FAKE_SDK_EXIT:-0}"; fi
 if [[ "$args" == *" -d "* ]]; then echo "cid-$RANDOM"; exit 0; fi
-if [[ "$args" == *"AZURE_CLIENT_SECRET=x"* ]]; then exit "${FAKE_SECRET_EXIT:-3}"; fi
+if [[ "$args" == *"AZURE_CLIENT_SECRET=x"* ]]; then
+  if [ "${FAKE_SECRET_HANGS:-0}" = 1 ]; then /bin/sleep 30; fi
+  exit "${FAKE_SECRET_EXIT:-3}"
+fi
+if [ "${FAKE_BARE_HANGS:-0}" = 1 ]; then /bin/sleep 30; fi
 exit "${FAKE_BARE_EXIT:-3}"
 """
 FAKE_CURL = r"""#!/usr/bin/env bash
@@ -464,6 +527,31 @@ def test_each_broken_promise_stops_the_proofs(stand_ins, answers, words):
 
 
 @needs_bash
+@pytest.mark.parametrize(
+    ("answers", "words"),
+    [
+        ({"FAKE_SECRET_HANGS": "1"}, "with AZURE_CLIENT_SECRET present the image was still running after 1 seconds"),
+        ({"FAKE_BARE_HANGS": "1"}, "with no sign-in and no opt-out the image was still running after 1 seconds"),
+    ],
+)
+def test_an_image_that_starts_where_it_must_refuse_fails_fast_instead_of_hanging(stand_ins, answers, words):
+    result, log = proofs(stand_ins, CC_PROOF_REFUSAL_SECONDS="1", **answers)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert words in result.stderr and "(it did not refuse)" in result.stderr
+    calls = log.read_text(encoding="utf-8")
+    assert "docker rm -f cc-proof-refusal-" in calls, "the container that was left running is removed"
+
+
+def test_the_refusal_proofs_have_a_time_limit_and_still_need_exit_three():
+    script = (ROOT / "scripts" / "image-proofs.sh").read_text(encoding="utf-8")
+    assert 'timeout "$REFUSAL_SECONDS" docker run --rm --name "$name" "$@" >/dev/null 2>&1 || code=$?' in script
+    assert 'REFUSAL_SECONDS="${CC_PROOF_REFUSAL_SECONDS:-60}"' in script, "sixty seconds unless a test says otherwise"
+    assert script.count('[ "$code" = "3" ] || fail') == 2, "both refusals must be exactly exit 3"
+    for softer in ('[ "$code" != "0" ]', '"$code" = "124" ] ||', "-ne 0"):
+        assert softer not in script
+
+
+@needs_bash
 def test_the_proofs_need_exactly_one_image_name():
     assert run_script("image-proofs.sh", env={}).returncode == 2
     assert run_script("image-proofs.sh", "a", "b", env={}).returncode == 2
@@ -491,7 +579,7 @@ def test_the_proofs_cover_what_the_image_job_of_ci_proves():
 
 
 def test_the_new_scripts_are_plain_bash_with_strict_mode():
-    for name in ("image-proofs.sh", "sign-image.sh", "verify-signed-image.sh"):
+    for name in ("image-proofs.sh", "sign-image.sh", "verify-signed-image.sh", "refuse-published-tag.sh"):
         text = (ROOT / "scripts" / name).read_text(encoding="utf-8")
         assert text.startswith("#!/usr/bin/env bash\n") and "\nset -euo pipefail\n" in text, name
         assert "\r" not in text and "curl -k" not in text and "--insecure" not in text, name
@@ -516,3 +604,322 @@ def test_the_readme_gives_the_owner_the_names_the_workflow_uses():
         )
         in readme
     )
+
+
+# --- scripts/refuse-published-tag.sh: a published version is never rebuilt or moved --------------------------------
+
+FAKE_REGISTRY_CURL = r"""#!/usr/bin/env bash
+echo "curl $*" >> "$FAKE_LOG"
+args=" $* "
+if [[ "$args" == *"auth.docker.io/token"* ]]; then
+  [ "${FAKE_TOKEN_EXIT:-0}" = 0 ] || exit "$FAKE_TOKEN_EXIT"
+  printf '%s' "${FAKE_TOKEN_JSON-{\"token\":\"hcw-sample-read-token\"\}}"
+  exit 0
+fi
+if [[ "$args" == *"registry-1.docker.io/v2/"* ]]; then
+  [ "${FAKE_REGISTRY_EXIT:-0}" = 0 ] || exit "$FAKE_REGISTRY_EXIT"
+  printf '%s' "${FAKE_STATUS:-404}"
+  exit 0
+fi
+exit 64
+"""
+
+
+@pytest.fixture
+def registry(tmp_path):
+    script = tmp_path / "curl"
+    script.write_text(FAKE_REGISTRY_CURL, encoding="utf-8")
+    script.chmod(0o755)
+    return tmp_path, tmp_path / "curl.log"
+
+
+def published(registry, ref=f"{IMAGE}:v0.1.2", image=IMAGE, **answers: str):
+    path, log = registry
+    env = {"FAKE_LOG": str(log), **answers}
+    if image is not None:
+        env["IMAGE"] = image
+    return run_script("refuse-published-tag.sh", ref, env=env, path=path), log
+
+
+@needs_bash
+@needs_jq
+def test_a_version_that_is_not_published_yet_may_go_on(registry):
+    result, log = published(registry, FAKE_STATUS="404")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"ok: {IMAGE}:v0.1.2 is not published yet" in result.stdout
+    calls = log.read_text(encoding="utf-8")
+    assert "scope=repository:hybridcloudworks/img-cc-appliance-app:pull" in calls, "a read-only token for this image"
+    assert "https://registry-1.docker.io/v2/hybridcloudworks/img-cc-appliance-app/manifests/v0.1.2" in calls
+    assert "--head" in calls, "a HEAD request: nothing is downloaded"
+    assert "hcw-sample-read-token" not in result.stdout + result.stderr, "the token is never printed"
+
+
+@needs_bash
+@needs_jq
+def test_a_version_that_is_already_published_is_refused_and_says_nothing_was_changed(registry):
+    result, _ = published(registry, FAKE_STATUS="200")
+    assert result.returncode == 1
+    assert "this version is already published; nothing was changed" in result.stderr
+    assert "is not published yet" not in result.stdout
+
+
+@needs_bash
+@needs_jq
+@pytest.mark.parametrize(
+    ("answers", "words"),
+    [
+        ({"FAKE_STATUS": "401"}, "the registry answered HTTP 401"),
+        ({"FAKE_STATUS": "403"}, "the registry answered HTTP 403"),
+        ({"FAKE_STATUS": "429"}, "the registry answered HTTP 429"),
+        ({"FAKE_STATUS": "500"}, "the registry answered HTTP 500"),
+        ({"FAKE_STATUS": "503"}, "the registry answered HTTP 503"),
+        ({"FAKE_STATUS": "301"}, "the registry answered HTTP 301"),
+        ({"FAKE_STATUS": "000"}, "the registry answered HTTP 000"),
+        ({"FAKE_STATUS": ""}, "the registry answered HTTP "),
+        ({"FAKE_REGISTRY_EXIT": "6"}, "the registry did not answer"),
+        ({"FAKE_REGISTRY_EXIT": "28"}, "the registry did not answer"),
+        ({"FAKE_TOKEN_EXIT": "22"}, "Docker Hub gave no read token"),
+        ({"FAKE_TOKEN_JSON": "{}"}, "the read token answer held no token"),
+        ({"FAKE_TOKEN_JSON": '{"token":""}'}, "the read token answer held no token"),
+        ({"FAKE_TOKEN_JSON": "<html>busy</html>"}, "the read token answer"),
+    ],
+)
+def test_not_being_able_to_tell_is_a_failure_and_never_reads_as_not_published(registry, answers, words):
+    if answers.get("FAKE_STATUS") == "":
+        answers = {"FAKE_STATUS": " "}
+    result, _ = published(registry, **answers)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "could not tell whether" in result.stderr and words.strip() in result.stderr
+    assert "Nothing was built, pushed or changed" in result.stderr
+    assert "is not published yet" not in result.stdout, "fail closed"
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "",
+        IMAGE,
+        f"{IMAGE}:latest",
+        f"{IMAGE}:vtest",
+        f"{IMAGE}:v0.1",
+        f"{IMAGE}:v0.1.2-rc.1",
+        f"{IMAGE}@sha256:{'0' * 64}",
+        "docker.io/hcw-sample/other:v0.1.2",
+        f"{IMAGE}-other:v0.1.2",
+        f"{IMAGE}:v0.1.2/../../x",
+    ],
+)
+def test_the_guard_only_looks_at_a_version_tag_of_the_one_image(registry, ref):
+    result, log = published(registry, ref=ref)
+    assert result.returncode == 2 and "expects" in result.stderr
+    assert not log.exists(), "nothing was asked of Docker Hub"
+
+
+@needs_bash
+def test_the_guard_needs_the_image_name_from_the_workflow(registry):
+    result, log = published(registry, image=None)
+    assert result.returncode == 2 and "usage:" in result.stderr and not log.exists()
+    result, log = published(registry, image="ghcr.io/hybridcloudworks/img-cc-appliance-app")
+    assert result.returncode == 2 and not log.exists()
+
+
+def test_only_two_status_codes_decide_and_everything_else_fails_closed():
+    script = (ROOT / "scripts" / "refuse-published-tag.sh").read_text(encoding="utf-8")
+    cases = script.split('case "$status" in', 1)[1].split("esac", 1)[0]
+    assert re.findall(r"(?m)^  (\S+)\)$", cases) == ["404", "200", "*"], (
+        "404 goes on, 200 refuses, the rest cannot tell"
+    )
+    go_on = cases.split("  200)", 1)[0]
+    assert "exit" not in go_on, "only the 404 branch falls through to a normal end"
+    assert "exit 1" in cases.split("  200)", 1)[1].split("  *)", 1)[0]
+    assert 'cannot_tell "the registry answered HTTP ${status}"' in cases.split("  *)", 1)[1]
+    assert re.search(r"(?m)^cannot_tell\(\) \{\n(?:  .*\n)+?  exit 1\n\}", script), "cannot_tell always exits 1"
+    for line in script.splitlines():
+        if not line.lstrip().startswith("#"):
+            assert "|| true" not in line and "|| :" not in line and "set +e" not in line
+            assert "-k " not in line and "--insecure" not in line
+
+
+# --- the signing scripts, with cosign succeeding and the facts wrong ------------------------------------------------
+# The stand-in cosign always "verifies". These tests prove the scripts' own checks, made after cosign said yes: the
+# digest in the signature, the subject and the builder in the provenance, and the commit label in the image.
+
+import base64  # noqa: E402
+import json  # noqa: E402
+
+DIGEST_HEX = "ab" * 32
+SIGNED_REF = f"{IMAGE}@sha256:{DIGEST_HEX}"
+COMMIT = "c" * 40
+THIS_RUN = "https://github.com/owner/repo/actions/runs/42/attempts/1"
+OTHER_RUN = "https://github.com/owner/repo/actions/runs/41/attempts/1"
+FAKE_COSIGN = r"""#!/usr/bin/env bash
+echo "cosign $*" >> "$FAKE_LOG"
+case "$1" in
+  sign) exit 0 ;;
+  attest) exit 0 ;;
+  verify) cat "$FAKE_DIR/signatures.json"; exit 0 ;;
+  verify-attestation) cat "$FAKE_DIR/attestations.jsonl"; exit 0 ;;
+esac
+exit 64
+"""
+FAKE_BUILDX = r"""#!/usr/bin/env bash
+echo "docker $*" >> "$FAKE_LOG"
+args=" $* "
+if [[ "$args" == *".Provenance"* ]]; then cat "$FAKE_DIR/provenance.json"; exit 0; fi
+if [[ "$args" == *".Image"* ]]; then cat "$FAKE_DIR/image.json"; exit 0; fi
+exit 64
+"""
+
+
+def statement(
+    *,
+    subject: str = DIGEST_HEX,
+    builder: str | None = THIS_RUN,
+    kind: str = "https://slsa.dev/provenance/v0.2",
+) -> dict:
+    predicate = {} if builder is None else {"builder": {"id": builder}}
+    return {"predicateType": kind, "subject": [{"name": IMAGE, "digest": {"sha256": subject}}], "predicate": predicate}
+
+
+@pytest.fixture
+def signed(tmp_path):
+    """A directory of stand-ins that describe a correctly signed image; a test overwrites one file to break one fact."""
+    for name, text in (("cosign", FAKE_COSIGN), ("docker", FAKE_BUILDX)):
+        script = tmp_path / name
+        script.write_text(text, encoding="utf-8")
+        script.chmod(0o755)
+
+    def write(
+        *,
+        signature_digest: str = f"sha256:{DIGEST_HEX}",
+        statements: list[dict] | None = None,
+        revision: str | None = COMMIT,
+        provenance: dict | str | None = None,
+    ) -> None:
+        signatures = [{"critical": {"image": {"docker-manifest-digest": signature_digest}}}]
+        (tmp_path / "signatures.json").write_text(json.dumps(signatures), encoding="utf-8")
+        lines = [
+            json.dumps({"payload": base64.b64encode(json.dumps(one).encode()).decode()})
+            for one in ([statement()] if statements is None else statements)
+        ]
+        (tmp_path / "attestations.jsonl").write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+        labels = {} if revision is None else {"org.opencontainers.image.revision": revision}
+        (tmp_path / "image.json").write_text(json.dumps({"config": {"Labels": labels}}), encoding="utf-8")
+        shown = {"SLSA": {"builder": {"id": THIS_RUN}, "buildType": "x"}} if provenance is None else provenance
+        text = shown if isinstance(shown, str) else json.dumps(shown)
+        (tmp_path / "provenance.json").write_text(text, encoding="utf-8")
+
+    write()
+    return tmp_path, write
+
+
+def signing_env(directory: Path) -> dict[str, str]:
+    return {
+        "IMAGE": IMAGE,
+        "EXPECTED_REF": "refs/tags/v0.1.2",
+        "EXPECTED_REVISION": COMMIT,
+        "FAKE_DIR": str(directory),
+        "FAKE_LOG": str(directory / "calls.log"),
+        **GITHUB,
+    }
+
+
+def verify(directory: Path):
+    return run_script("verify-signed-image.sh", SIGNED_REF, env=signing_env(directory), path=directory)
+
+
+def sign(directory: Path):
+    return run_script("sign-image.sh", SIGNED_REF, env=signing_env(directory), path=directory)
+
+
+@needs_bash
+@needs_jq
+def test_a_correctly_signed_image_passes_the_verification(signed):
+    directory, _ = signed
+    result = verify(directory)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"Provenance subject is sha256:{DIGEST_HEX}, built by {THIS_RUN}" in result.stdout
+    assert f"Revision label {COMMIT} matches the commit" in result.stdout
+    assert result.stdout.rstrip().endswith("provenance attached"), "the last line is the verdict"
+
+
+@needs_bash
+@needs_jq
+@pytest.mark.parametrize(
+    ("change", "words"),
+    [
+        # (a) the image was built from another commit, or says nothing about its commit
+        ({"revision": "d" * 40}, "org.opencontainers.image.revision label is"),
+        ({"revision": None}, "org.opencontainers.image.revision label is ''"),
+        ({"revision": COMMIT[:7]}, "org.opencontainers.image.revision label is"),
+        # (b) the provenance is about another image, was built by another run, or is not provenance of this kind
+        ({"statements": [statement(subject="cd" * 32)]}, "No provenance statement names"),
+        ({"statements": [statement(builder=OTHER_RUN)]}, "No provenance statement names"),
+        ({"statements": [statement(builder="https://github.com/other/repo/actions/runs/42/attempts/1")]}, "No prov"),
+        ({"statements": [statement(builder="https://github.com/owner/repo/actions/runs/420/attempts/1")]}, "No prov"),
+        ({"statements": [statement(builder=None)]}, "No provenance statement names"),
+        ({"statements": [statement(kind="https://slsa.dev/provenance/v1")]}, "No provenance statement names"),
+        ({"statements": []}, "cosign reported no provenance attestation"),
+        # the signature cosign accepted is for another digest
+        ({"signature_digest": "sha256:" + "cd" * 32}, "cosign reported no signature on exactly"),
+    ],
+)
+def test_cosign_saying_yes_is_not_enough_when_a_fact_is_wrong(signed, change, words):
+    directory, write = signed
+    write(**change)
+    result = verify(directory)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert words in result.stderr
+    assert "Verified " not in result.stdout, "no verdict line for a digest that failed a check"
+
+
+@needs_bash
+@needs_jq
+def test_one_good_statement_among_wrong_ones_is_accepted_and_a_wrong_one_alone_is_not(signed):
+    directory, write = signed
+    write(statements=[statement(builder=OTHER_RUN), statement()])
+    assert verify(directory).returncode == 0, "the statement for this digest and this run is among them"
+    write(statements=[statement(builder=OTHER_RUN), statement(subject="cd" * 32)])
+    assert verify(directory).returncode == 1, "neither statement is about this digest AND this run"
+
+
+@needs_bash
+@needs_jq
+def test_signing_attaches_the_provenance_only_when_it_names_this_run(signed):
+    directory, _ = signed
+    result = sign(directory)
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = (directory / "calls.log").read_text(encoding="utf-8")
+    assert f"cosign sign --yes {SIGNED_REF}" in calls
+    assert "cosign attest --yes --type slsaprovenance02 --predicate" in calls and calls.rstrip().endswith(SIGNED_REF)
+
+
+@needs_bash
+@needs_jq
+@pytest.mark.parametrize(
+    ("provenance", "words"),
+    [
+        # (c) the builder is not this run
+        ({"SLSA": {"builder": {"id": OTHER_RUN}}}, "does not name this run"),
+        ({"SLSA": {"builder": {"id": "https://github.com/other/repo/actions/runs/42/attempts/1"}}}, "does not name"),
+        ({"SLSA": {"builder": {"id": "https://github.com/owner/repo/actions/runs/420/attempts/1"}}}, "does not name"),
+        ({"SLSA": {"builder": {}}}, "does not name this run"),
+        ({"SLSA": {"buildType": "x"}}, "does not name this run"),
+        # the provenance has the newer shape, or is missing
+        ({"SLSA": {"buildDefinition": {}, "runDetails": {"builder": {"id": THIS_RUN}}}}, "is SLSA v1"),
+        # the newer shape is refused for itself, even when something in it names this run
+        ({"SLSA": {"buildDefinition": {}, "builder": {"id": THIS_RUN}}}, "is SLSA v1"),
+        ("null", "No BuildKit provenance found"),
+        ({"linux/amd64": {"SBOM": {}}}, "No BuildKit provenance found"),
+    ],
+)
+def test_signing_refuses_to_attach_provenance_that_is_not_this_runs(signed, provenance, words):
+    directory, write = signed
+    write(provenance=provenance)
+    result = sign(directory)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert words in result.stderr
+    calls = (directory / "calls.log").read_text(encoding="utf-8")
+    assert "cosign attest" not in calls, "nothing is attested for provenance that failed the check"
+    assert "Signed " not in result.stdout

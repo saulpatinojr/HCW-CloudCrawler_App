@@ -12,8 +12,13 @@
 #                              signs it with cosign (keyless) and attaches the build's provenance
 #                              (scripts/sign-image.sh), verifies both (scripts/verify-signed-image.sh), and only then
 #                              gives the digest its two tags, v<version> and sha-<commit>.
-# A failed proof, scan, signature or verification leaves no tag. What it can leave is the untagged digest on Docker
-# Hub (and, after the signing step, its signature): nothing points at it, and the README says how to remove it.
+# A failed proof, scan, signature or verification leaves no version tag. What it can leave on Docker Hub is the
+# digest with no version tag and, after the signing step, cosign's own entry for it (named `sha256-<hex>`, the
+# signature): nothing a deployment uses points at them, and the README says how to remove them.
+# A version is published once. Every build applies Debian's security upgrade, so a second build is a different image;
+# before it builds, the job therefore asks Docker Hub whether the version tag exists
+# (scripts/refuse-published-tag.sh) and stops, changing nothing, when it does or when it cannot tell. A re-run after
+# a failure builds a NEW image; a re-run after the version tag exists is refused.
 # Deployments use the digest this run prints, never a tag.
 #
 # No password or access token exists anywhere. docker/login-action with no password, registry docker.io and
@@ -54,6 +59,7 @@ jobs:
         if: github.ref != 'refs/heads/main'
         env: { REF: "${{ github.ref }}" }
         run: |
+          set -euo pipefail
           echo "::error::the dry run runs on the main branch only (this run is on $REF): Run workflow, Branch: main"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -83,6 +89,7 @@ jobs:
         run: bash scripts/scan-image.sh "$CANDIDATE"
       - name: Say what this run did and did not do
         run: |
+          set -euo pipefail
           {
             echo "### Dry run only"
             echo ""
@@ -126,6 +133,11 @@ jobs:
         with:
           registry: docker.io
           username: ${{ env.DOCKERHUB_ORG }}
+      # A published version never changes: when the version tag already exists the job stops here, before anything
+      # is built or pushed. Not being able to tell also stops it (the script fails closed).
+      - name: This version is not already published (a published tag is never moved)
+        env: { REF_NAME: "${{ github.ref_name }}" }
+        run: bash scripts/refuse-published-tag.sh "${IMAGE}:${REF_NAME}"
       # Built once. The digest pushed here is the one that is proved, scanned, signed, tagged and printed. The
       # provenance schema is pinned to SLSA v0.2 because the two signing scripts read that shape.
       - id: build
@@ -178,7 +190,9 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          docker buildx imagetools create --tag "${IMAGE}:${REF_NAME}" --tag "${IMAGE}:sha-${GITHUB_SHA::7}" "${IMAGE}@${DIGEST}"
+          # The version tag first, on its own: once it exists the version is published and a re-run is refused.
+          docker buildx imagetools create --tag "${IMAGE}:${REF_NAME}" "${IMAGE}@${DIGEST}"
+          docker buildx imagetools create --tag "${IMAGE}:sha-${GITHUB_SHA::7}" "${IMAGE}@${DIGEST}"
       - name: Record the digest for deployments, and how to verify it
         env:
           DIGEST: ${{ steps.build.outputs.digest }}

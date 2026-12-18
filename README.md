@@ -823,7 +823,9 @@ Hub (a public registry of images) as `docker.io/hybridcloudworks/img-cc-applianc
 
 **What the publishing job does, in order.** It checks the tag against every place that names the version. It logs
 in to Docker Hub through an **OIDC connection**: GitHub proves which repository, workflow and tag is asking, and
-Docker hands back a token that lasts fifteen minutes. No password or access token is stored anywhere. It builds the
+Docker hands back a token that lasts fifteen minutes. No password or access token is stored anywhere. Before it
+builds anything, it asks Docker Hub whether this version's tag already exists, and stops if it does, so a published
+version is never rebuilt or moved. It builds the
 image once and pushes it **by digest with no tag** (a digest is the image's checksum, `sha256:` and 64 characters,
 which names exactly one image for ever). It pulls that exact digest back, runs the same proofs and the same scan on
 it, and signs it with **cosign** (a signing tool; "keyless" means it gets a one-time certificate that names this
@@ -848,10 +850,13 @@ holds exactly the engine's four files. Either one can succeed when the other fai
 ### Before the first image release, once
 
 These steps are yours: they need your Docker and GitHub accounts. The Docker pages could not be opened from the
-session that wrote this, so the clicks in steps 1 and 2 are the ones recorded for the sibling repositories and were
-not re-checked; Docker's own guide is
+session that wrote this. Step 2 describes the ruleset screen as it looked on 2026-12-18 in your own screenshots of
+the sibling NetworkEyes connection, which works with the same kind of subject claim; step 1 is the click path
+recorded for the sibling repositories and was not re-checked. Docker's own guide is
 [OIDC connections](https://docs.docker.com/security/authentication/oidc-connections/create-manage/) (a link taken
 from the NetworkEyes App's workflow, not opened here). If a page looks different, stop and ask before guessing.
+
+Do step 1 before step 2: in the ruleset the repository is chosen from a list, not typed, so it has to exist first.
 
 1. **Create the Docker Hub repository.** Open <https://hub.docker.com/>, switch to the **hybridcloudworks**
    organisation, and choose **Create repository**.
@@ -867,16 +872,26 @@ from the NetworkEyes App's workflow, not opened here). If a page looks different
    then **Identity & auth**, **OIDC connections**, **Create OIDC connection**.
    - Provider: **GitHub Actions**
    - Name: `cnt-cc-appliance-app`
-   - Add one ruleset, named `rule-cc-release`:
+   - Add one ruleset (on a connection that already exists, the **Edit** button opens the same screen):
+     - Name: `rule-cc-release`
      - Subject claim: `repo:saulpatinojr@34853639/HCW-CloudCrawler_App@1427952504:ref:refs/tags/v*`
-     - Resource: `hybridcloudworks/img-cc-appliance-app`
-     - Scope: tick **Image Push** only. Leave every other scope empty.
+     - **Read public repositories**: tick this box. The job pulls the image it has just pushed back by its checksum
+       to prove and scan it, and that needs read access. After saving, the box shows as a row `*/*/public` with
+       the scope `SCOPE-IMAGE-PULL`.
+     - **Repository**: open the pull-down and select `hybridcloudworks/img-cc-appliance-app` (it is listed because
+       you created it in step 1). In the **Scopes** pull-down beside it, choose `SCOPE-IMAGE-PUSH` and nothing else.
+     - Do not use **Add repository**: this connection is for one repository.
+     - **Docker Build Cloud**, Scopes: leave empty.
    - Add **no** ruleset for `main`: nothing on `main` logs in.
 
    The two numbers in the subject claim are GitHub's own ids for your account and for this repository, so renaming
-   either never breaks the rule; they are public, not secrets. It worked when the connection is listed and shows a
-   **connection id** (a long code in five groups separated by hyphens). Copy that id for the next step. It is an
-   identifier, not a secret.
+   either never breaks the rule; they are public, not secrets. **What the rule trusts:** any workflow in this
+   repository that runs for a tag starting with `v`, not only `publish-images.yml`. What limits who can create such
+   a tag is the repository's "Protect release tags" ruleset (see "Branch and tag protection"), so keep that ruleset
+   in place. It worked when the connection is listed and shows a **connection id** (a long code in five groups
+   separated by hyphens) and the ruleset shows two rows: `*/*/public` with `SCOPE-IMAGE-PULL`, and
+   `hybridcloudworks/img-cc-appliance-app` with `SCOPE-IMAGE-PUSH`. Copy the connection id for the next step. It is
+   an identifier, not a secret.
 
 3. **Store the connection id on the repository.** PowerShell; the line asks for the id, so nothing is retyped:
 
@@ -935,13 +950,25 @@ from the NetworkEyes App's workflow, not opened here). If a page looks different
 | It failed at "DOCKERHUB_CONNECTION holds a connection id" | Nothing | Do step 3 again, then **Re-run failed jobs** on the run. |
 | It failed at the version check | Nothing | The tag and the versions disagree. The engine release fails the same way; see "If a release goes wrong" above. |
 | It failed at the login | Nothing | The connection or its ruleset does not match step 2 (most often the subject claim). Correct it in Docker, then **Re-run failed jobs**. |
-| It failed at a proof or at the scan | No tag and no signature. An image with no tag is left on Docker Hub | Remove the leftover (steps below). Fix `main` in a pull request and release the next version. |
-| It failed at signing or verifying | No tag. An image with no tag, and perhaps its signature, is left on Docker Hub | **Re-run failed jobs** once if the cause looks temporary (Sigstore or Docker did not answer). Otherwise remove the leftover (steps below), fix `main`, and release the next version. |
-| It failed at the tag step | One of the two tags may exist | **Re-run failed jobs**: giving a tag the digest it already has is not an error. |
+| It failed at "This version is not already published", saying the version is already published | The published image, unchanged | Nothing. This is a re-run of a release whose image is already out, and the job is built to refuse it. Do not try again. |
+| It failed at "This version is not already published", saying it could not tell | Nothing new | Docker Hub did not give a clear answer. Nothing was built or pushed. **Re-run failed jobs**. |
+| It failed at a proof or at the scan | No version tag and no signature. An image with no version tag is left on Docker Hub | Remove the leftover (steps below). Fix `main` in a pull request and release the next version. |
+| It failed at signing or verifying | No version tag. An image with no version tag is left on Docker Hub, and perhaps its signature | If the cause looks temporary (Sigstore or Docker did not answer), **Re-run failed jobs** once, knowing what that does: it builds a **new** image with a new checksum, and the earlier one and its signature stay on Docker Hub, so remove them afterwards (steps below). Otherwise remove the leftover, fix `main`, and release the next version. |
+| It failed at the tag step, and the tag `v<version>` does not exist on Docker Hub | No version tag. A signed image with no version tag is left on Docker Hub | **Re-run failed jobs** once. It builds a **new** image, so remove the earlier one and its signature afterwards (steps below). |
+| It failed at the tag step, and the tag `v<version>` exists on Docker Hub (only `sha-<commit>` is missing) | The version is published | **Do not re-run**: the job would be refused, and nothing needs repair. The version tag and the checksum are what deployments use; the `sha-<commit>` tag is a convenience for finding the commit and can stay missing. |
 
-**Re-run failed jobs** runs the workflow file as it is in the tagged commit, so it helps only when the cause was
-outside the repository. A mistake in the workflow or a script cannot be repaired for that tag: that version has no
-image, the engine wheel is unaffected, and the next version carries the fix.
+To see which of the last two rows applies, open
+<https://hub.docker.com/r/hybridcloudworks/img-cc-appliance-app/tags> and look for the tag `v` followed by the
+version.
+
+**What a re-run does.** **Re-run failed jobs** runs the workflow file as it is in the tagged commit, so it helps
+only when the cause was outside the repository. It also **builds the image again**, and the second build is a
+different image with a different checksum, because every build picks up the Debian security updates of that moment.
+So a re-run never repeats the first attempt: it makes a new image and leaves the first one, and its signature if it
+got that far, on Docker Hub for you to remove. And a published version never changes: before it builds anything,
+the job asks Docker Hub whether the tag `v<version>` already exists, and stops if it does (or if it cannot get a
+clear answer). A mistake in the workflow or a script cannot be repaired for that tag: that version has no image, the
+engine wheel is unaffected, and the next version carries the fix.
 
 **Removing an image that was pushed but never tagged.** When a proof, the scan or the signing fails after the
 push, the image is on Docker Hub under its digest with no tag pointing at it. Nothing uses it and no deployment

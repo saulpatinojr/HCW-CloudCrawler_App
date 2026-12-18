@@ -29,12 +29,20 @@ once, merge one before rebasing the next.
     through `publish-core.yml`. The image workflow never writes to the repository or to the GitHub Release, so the
     release page holds exactly the engine's four files as before, and either workflow can succeed when the other
     fails. **Nothing changes for the AddOn.**
+  - *A published version never changes.* Every build picks up that moment's Debian security updates, so building
+    the same commit twice gives two different images. Before it builds, the publishing job therefore asks Docker Hub
+    whether the version's tag already exists (`scripts/refuse-published-tag.sh`) and stops, changing nothing, when
+    it does. It also stops when Docker Hub gives no clear answer: not being able to tell is never read as "not
+    published". The version tag is created first and on its own, then the `sha-<commit>` tag. So "Re-run failed
+    jobs" after a failure builds a new image (the README says what to remove afterwards), and after the version tag
+    exists it is refused.
   - *The first real version tag is the first time the login, the push, the signing and the verification run.* The
     Docker Hub rule trusts version tags only, so a dry run cannot rehearse them. A failure there costs that
     version's image, not the engine wheel.
-  - *Three new scripts.* `scripts/image-proofs.sh` runs an image and checks the promises: it refuses to start with a
-    client secret present or without sign-in, runs as user 10001, carries no pip, no Node.js and no cloud SDK, and
-    starts on a read-only file system. `scripts/sign-image.sh` and `scripts/verify-signed-image.sh` sign a pushed
+  - *Four new scripts.* `scripts/refuse-published-tag.sh` is the check above. `scripts/image-proofs.sh` runs an
+    image and checks the promises: it refuses to start with a client secret present or without sign-in (and counts
+    an image that is still running after sixty seconds as not having refused), runs as user 10001, carries no pip,
+    no Node.js and no cloud SDK, and starts on a read-only file system. `scripts/sign-image.sh` and `scripts/verify-signed-image.sh` sign a pushed
     image and check that the signature names this workflow, the tag, the run and the commit.
   - *The pre-tag check knows about the image.* `scripts/pre-tag-check.py` now reads `DOCKERHUB_ENABLED`. When it is
     `true`, the tag is refused unless a dry run of `publish-images.yml` was green on the same commit; otherwise the
