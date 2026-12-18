@@ -516,7 +516,7 @@ def test_a_good_image_passes_every_proof_and_every_started_container_is_removed(
         ({"FAKE_SDK_EXIT": "1"}, "a cloud SDK (azure, msal or boto3) can be imported"),
         ({"FAKE_SQLITE_EXIT": "0"}, "the sqlite3 command-line shell is present in the image"),
         ({"FAKE_DPKG_SOURCE_EXIT": "0"}, "dpkg-source is present in the image"),
-        ({"FAKE_YI_EXIT": "0"}, "the image has a yi_US or CP1255 locale"),
+        ({"FAKE_YI_EXIT": "0"}, "the image has a yi_US, CP1255 or CP1258 locale, or its locale settings name one"),
         ({"FAKE_SECRET_EXIT": "0"}, "with AZURE_CLIENT_SECRET present the image exited 0, not 3"),
         ({"FAKE_SECRET_EXIT": "125"}, "with AZURE_CLIENT_SECRET present the image exited 125, not 3"),
         ({"FAKE_BARE_EXIT": "0"}, "with no sign-in and no opt-out the image exited 0, not 3"),
@@ -582,10 +582,75 @@ def test_the_proofs_cover_what_the_image_job_of_ci_proves():
         "command -v dpkg-source",
         "yi_us|cp125[58]",
         "l=$(locale -a) || exit 0",
+        LOCALE_SETTINGS_CASE,
     ):
         assert marker in ci, f"ci.yml's image job no longer holds {marker!r}; update this list with it"
         assert marker in script, f"scripts/image-proofs.sh lost the proof marked by {marker!r}"
     assert "--read-only --tmpfs /tmp" in script, "the read-only start (ADR 0008, decision 4.3)"
+
+
+LOCALE_SETTINGS_CASE = '"${LANG:-}${LC_ALL:-}${LC_CTYPE:-}" in *[Yy][Ii]_[Uu][Ss]*|*[Cc][Pp]125[58]*) exit 0;;'
+LOCALE_GUARD = re.compile(r"sh -c '(l=\$\(locale -a\).*?exit 1)'")
+
+
+def locale_guards() -> dict[str, str]:
+    """The `sh -c` program of proof 4c, as ci.yml's image job and scripts/image-proofs.sh each hold it."""
+    found = {}
+    for name, body in (
+        ("ci.yml", (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")),
+        ("image-proofs.sh", (ROOT / "scripts" / "image-proofs.sh").read_text(encoding="utf-8")),
+    ):
+        matches = LOCALE_GUARD.findall(body)
+        assert len(matches) == 1, f"{name} should hold exactly one locale guard, found {len(matches)}"
+        found[name] = matches[0]
+    return found
+
+
+def run_locale_guard(program: str, tmp_path: Path, listed: str, settings: dict[str, str], listing_fails=False):
+    """Run the guard with a stand-in `locale` that lists `listed`; exit 0 means 'unsafe', as inside `docker run`."""
+    fake = tmp_path / "locale"
+    fake.write_text("#!/bin/sh\n" + ("exit 1\n" if listing_fails else f"printf '%s\\n' {listed}\n"), encoding="utf-8")
+    fake.chmod(0o755)
+    env = {"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", **settings}
+    return subprocess.run(["sh", "-c", program], env=env, capture_output=True, text=True, timeout=30).returncode
+
+
+def test_both_copies_of_the_locale_guard_are_the_same_program():
+    guards = locale_guards()
+    assert guards["ci.yml"] == guards["image-proofs.sh"]
+    assert LOCALE_SETTINGS_CASE in guards["ci.yml"]
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="sh not on PATH")
+@pytest.mark.parametrize("name", ["ci.yml", "image-proofs.sh"])
+@pytest.mark.parametrize(
+    ("listed", "settings", "listing_fails", "unsafe"),
+    [
+        ("C C.utf8 POSIX", {}, False, False),
+        ("C C.utf8 POSIX", {"LANG": "C.UTF-8"}, False, False),
+        ("C C.utf8 POSIX yi_US.cp1255", {}, False, True),
+        ("C C.utf8 POSIX vi_VN.cp1258", {}, False, True),
+        ("C C.utf8 POSIX", {"LANG": "yi_US.CP1255"}, False, True),
+        ("C C.utf8 POSIX", {"LC_ALL": "yi_us"}, False, True),
+        ("C C.utf8 POSIX", {"LC_CTYPE": "vi_VN.CP1258"}, False, True),
+        ("C C.utf8 POSIX", {"LANG": "vi_VN.cp1258"}, False, True),
+        ("C C.utf8 POSIX", {"LC_CTYPE": "xx.Cp1255"}, False, True),
+        ("", {}, True, True),
+    ],
+)
+def test_the_locale_guard_stops_every_way_cp1255_or_cp1258_can_be_active(
+    tmp_path, name, listed, settings, listing_fails, unsafe
+):
+    code = run_locale_guard(locale_guards()[name], tmp_path, listed, settings, listing_fails)
+    assert (code == 0) is unsafe, f"{name}: locale -a {listed!r} with {settings} gave exit {code}"
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="sh not on PATH")
+@pytest.mark.parametrize("settings", [{"LANG": "vi_VN.CP1258"}, {"LC_ALL": "yi_us"}, {"LC_CTYPE": "vi_VN.cp1258"}])
+def test_the_old_settings_pattern_missed_cp1258_and_lower_case_yi_us(tmp_path, settings):
+    """The pattern before this change; kept here so the test above is known to bite on what it fixed."""
+    old = locale_guards()["ci.yml"].replace("*[Yy][Ii]_[Uu][Ss]*|*[Cc][Pp]125[58]*)", "*yi_US*|*[Cc][Pp]1255*)")
+    assert run_locale_guard(old, tmp_path, "C C.utf8 POSIX", settings) == 1, "the old pattern let it through"
 
 
 def test_the_new_scripts_are_plain_bash_with_strict_mode():
