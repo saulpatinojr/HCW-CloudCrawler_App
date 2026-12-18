@@ -17,6 +17,7 @@
 #   4. No cloud SDK can be imported (azure, msal, boto3).
 #   4b. The programs two accepted-risk entries rely on being absent are absent: no sqlite3 command-line shell (where
 #      CVE-2026-119586 is) and no dpkg-source (where CVE-2026-91094 is).
+#   4c. No yi_US locale and no CP1255 locale setting: the only way to reach CVE-2026-146838 in glibc.
 #   5. It refuses to start (exit 3) when AZURE_CLIENT_SECRET is present.
 #   6. It refuses to start (exit 3) with no sign-in: the image listens on every address (ADR 0004).
 #   7. With the lab opt-out it starts and /api/health is flat and says edition "appliance".
@@ -121,6 +122,12 @@ if docker run --rm "$IMAGE" sh -c "command -v dpkg-source" >/dev/null 2>&1; then
   fail "dpkg-source is present in the image (the accepted-risk entry for CVE-2026-91094 relies on its absence)"
 fi
 ok "no sqlite3 shell and no dpkg-source in the image"
+
+# 4c. CVE-2026-146838 (glibc) needs the CP1255 character set, which only the yi_US locale uses.
+if docker run --rm "$IMAGE" sh -c 'locale -a 2>/dev/null | grep -qi yi_us && exit 0; case "${LANG:-}${LC_ALL:-}${LC_CTYPE:-}" in *yi_US*|*[Cc][Pp]1255*) exit 0;; esac; exit 1' >/dev/null 2>&1; then
+  fail "the image has a yi_US or CP1255 locale (the accepted-risk entry for CVE-2026-146838 relies on its absence)"
+fi
+ok "no yi_US or CP1255 locale in the image"
 
 # 5 and 6. The two start-up refusals. Exit 3 is the appliance's own refusal; any other code is a different failure.
 code="$(exit_code_of -e AZURE_CLIENT_SECRET=x "$IMAGE")"

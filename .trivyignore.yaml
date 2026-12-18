@@ -147,3 +147,15 @@ vulnerabilities:
       if dpkg-source is ever present. Added 2026-12-18 after the publish-images.yml dry run reported it.
     owner: saulpatinojr
     expired_at: 2027-01-23
+  - id: CVE-2026-146838
+    statement: >-
+      glibc (libc6, libc-bin 2.41-12+deb13u6). The buffer overflow needs a program to convert wide characters to the
+      CP1255 character set (or CP1258) with wcrtomb or wcsrtombs; CP1255 is used only by the yi_US locale, and CP1258 by
+      none. The image has no yi_US locale (the slim base ships no extra locales), runs in the C.UTF-8 locale, and nothing
+      in the appliance switches locale or converts text to CP1255; the container runs one Python process as uid 10001.
+      The C library cannot be removed: every program in the image needs it. Debian marks it no-dsa (minor issue) for
+      trixie; it is fixed only in sid (2.44-6). Proof 4c of scripts/image-proofs.sh and the image job of ci.yml fail if
+      a yi_US or CP1255 locale is ever present. Added 2026-12-18 after the publish-images.yml dry run (run 50315776231)
+      reported it.
+    owner: saulpatinojr
+    expired_at: 2027-01-23

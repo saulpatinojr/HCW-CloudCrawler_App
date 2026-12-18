@@ -215,6 +215,10 @@ jobs:
             echo "::error::pip is present in the image"; exit 1
           fi
           # The accepted-risk entries for CVE-2026-119586 and CVE-2026-91094 hold only while these two programs are absent.
+          # The accepted-risk entry for CVE-2026-146838 (glibc, CP1255) holds only while no yi_US or CP1255 locale exists.
+          if docker run --rm hcw-cloud-crawler-appliance:dev sh -c 'locale -a 2>/dev/null | grep -qi yi_us && exit 0; case "${LANG:-}${LC_ALL:-}${LC_CTYPE:-}" in *yi_US*|*[Cc][Pp]1255*) exit 0;; esac; exit 1'; then
+            echo "::error::the image has a yi_US or CP1255 locale"; exit 1
+          fi
           if docker run --rm hcw-cloud-crawler-appliance:dev sh -c "command -v sqlite3"; then
             echo "::error::the sqlite3 command-line shell is present in the image"; exit 1
           fi
