@@ -23,9 +23,9 @@ once, merge one before rebasing the next.
   - *CVE-2026-91094, `dpkg`:* the flaw is in `dpkg-source`, which comes with `dpkg-dev`, not installed. Reviewed on
     2027-01-23 with the older entries.
   - *CVE-2026-146838, `libc6` and `libc-bin` (glibc), found by the next dry run (run 50315776231):* the overflow needs
-    the CP1255 character set, which only the `yi_US` locale uses; the image has no such locale and runs in `C.UTF-8`.
-    Accepted until 2027-01-23; the C library cannot leave the image. Proof 4c checks that no `yi_US` or CP1255 locale
-    is ever present.
+    an active locale with the CP1255 character set, which only `yi_US` uses; the image has no compiled locale besides C, C.utf8 and POSIX.
+    Accepted until 2027-01-23; the C library cannot leave the image. Proof 4c checks that no `yi_US`, CP1255 or CP1258
+    locale is ever present, and fails if `locale -a` cannot be run.
   - New proof 4b in `scripts/image-proofs.sh`, also made by `ci.yml`'s image job on every pull request: neither a
     `sqlite3` program nor `dpkg-source` is in the image, so the reason for each entry stays true.
 

@@ -448,7 +448,7 @@ if [[ "$args" == *" python -m pip --version "* ]]; then exit "${FAKE_PIP_EXIT:-1
 if [[ "$args" == *"command -v node"* ]]; then exit "${FAKE_NODE_EXIT:-1}"; fi
 if [[ "$args" == *"command -v npx"* ]]; then exit "${FAKE_NPX_EXIT:-1}"; fi
 if [[ "$args" == *"importlib.util"* ]]; then exit "${FAKE_SDK_EXIT:-0}"; fi
-if [[ "$args" == *"grep -qi yi_us"* ]]; then exit "${FAKE_YI_EXIT:-1}"; fi
+if [[ "$args" == *"yi_us|cp125"* ]]; then exit "${FAKE_YI_EXIT:-1}"; fi
 if [[ "$args" == *"command -v sqlite3"* ]]; then exit "${FAKE_SQLITE_EXIT:-1}"; fi
 if [[ "$args" == *"command -v dpkg-source"* ]]; then exit "${FAKE_DPKG_SOURCE_EXIT:-1}"; fi
 if [[ "$args" == *" -d "* ]]; then echo "cid-$RANDOM"; exit 0; fi
@@ -580,7 +580,8 @@ def test_the_proofs_cover_what_the_image_job_of_ci_proves():
         "^PYTHON_VERSION=",
         "command -v sqlite3",
         "command -v dpkg-source",
-        "grep -qi yi_us",
+        "yi_us|cp125[58]",
+        "l=$(locale -a) || exit 0",
     ):
         assert marker in ci, f"ci.yml's image job no longer holds {marker!r}; update this list with it"
         assert marker in script, f"scripts/image-proofs.sh lost the proof marked by {marker!r}"
