@@ -214,6 +214,13 @@ jobs:
           if docker run --rm hcw-cloud-crawler-appliance:dev python -m pip --version; then
             echo "::error::pip is present in the image"; exit 1
           fi
+          # The accepted-risk entries for CVE-2026-119586 and CVE-2026-91094 hold only while these two programs are absent.
+          if docker run --rm hcw-cloud-crawler-appliance:dev sh -c "command -v sqlite3"; then
+            echo "::error::the sqlite3 command-line shell is present in the image"; exit 1
+          fi
+          if docker run --rm hcw-cloud-crawler-appliance:dev sh -c "command -v dpkg-source"; then
+            echo "::error::dpkg-source is present in the image"; exit 1
+          fi
           test "$(docker run --rm hcw-cloud-crawler-appliance:dev id -u)" = "10001"
           wait_for_health() {
             for _ in $(seq 1 20); do curl -fsS "http://127.0.0.1:$1/api/health" >/dev/null && return 0; sleep 1; done

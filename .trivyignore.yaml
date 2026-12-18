@@ -125,3 +125,25 @@ vulnerabilities:
       modules on Python 3.15.2 still loaded neither sqlite3 nor libsqlite3; renewed for 30 days.
     owner: saulpatinojr
     expired_at: 2027-01-15
+  - id: CVE-2026-119586
+    statement: >-
+      sqlite3 (libsqlite3-0 3.46.1-7+deb13u2). The command injection is in the sqlite3 command-line shell's .recover
+      command, which writes out dot-commands planted in a crafted database. That shell comes with the sqlite3 package,
+      which is not installed in this image; only the library is, and the library cannot be removed because the essential
+      util-linux package needs it through liblastlog2-2. Nothing in the appliance uses SQLite (no code in src/ or
+      packages/cloud-crawler-core/src touches it), and the container runs one Python process as uid 10001. Debian marks
+      it no-dsa (minor issue) for trixie; it is fixed only in sid (3.55.0-1). Proof 4b of scripts/image-proofs.sh and the
+      image job of ci.yml fail if a sqlite3 program is ever present. Added 2026-12-18 after the publish-images.yml dry run
+      reported it; reviewed with the other SQLite entries.
+    owner: saulpatinojr
+    expired_at: 2027-01-15
+  - id: CVE-2026-91094
+    statement: >-
+      dpkg (dpkg 1.22.22). The directory traversal is in dpkg-source, when it unpacks a Debian 3.0 (quilt) source
+      package. dpkg-source belongs to the dpkg-dev package, which is not installed in this image, and nothing in the
+      appliance unpacks source packages: the container runs one Python process as uid 10001. dpkg itself stays because
+      it is the package database the image scan reads. Debian marks it no-dsa (minor issue) for trixie, so no update is
+      coming; it is fixed in forky and sid (1.23.12). dpkg is also an essential package. Proof 4b of scripts/image-proofs.sh and the image job of ci.yml fail
+      if dpkg-source is ever present. Added 2026-12-18 after the publish-images.yml dry run reported it.
+    owner: saulpatinojr
+    expired_at: 2027-01-23
