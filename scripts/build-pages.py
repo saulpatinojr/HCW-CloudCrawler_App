@@ -76,6 +76,7 @@ DOC_PAGES = (
     ("installation", "installation.html", "Installation"),
     ("configuration", "configuration.html", "Configuration"),
     ("deployment", "deployment.html", "Deployment"),
+    ("deploy-to-azure", "deploy-to-azure.html", "Deploy to Azure"),
     ("operations", "operations.html", "Operations"),
     ("testing", "testing.html", "Testing"),
     ("troubleshooting", "troubleshooting.html", "Troubleshooting"),

@@ -310,6 +310,29 @@ them on 2026-12-18. The GitHub files were fetched the same day.
    assign its application role in the directory; which directory role is the smallest that allows the second was not
    verified.
 
+### Implementation notes (2026-12-18)
+
+Four points where the deployment code of the second follow-up fills in or goes further than the wording above. None
+changes a decision.
+
+- **The plan always refuses an appliance that is reachable from outside its environment** (decision 1.5). Sign-in is
+  always on in the deployment code, so "an external appliance without sign-in" cannot be planned in the first place;
+  and publishing the appliance outside is a later decision with its own record. The switch
+  (`appliance_external_enabled`) exists, is off, and is refused when set, until that record exists.
+- **One deployment variable that is not named above, `azure_mcp_disable_https_redirection`, off by default.** The
+  3.0.0 source turns on ASP.NET's HTTPS redirection unless the setting
+  `AZURE_MCP_DANGEROUSLY_DISABLE_HTTPS_REDIRECTION` is `true`
+  ([`ServerStartCommand.cs` at the tag](https://github.com/microsoft/mcp/blob/Azure.Mcp.Server-3.0.0/core/Microsoft.Mcp.Core/src/Areas/Server/Commands/ServerStartCommand.cs)),
+  and Microsoft's Container Apps sample sets it, because the platform ends TLS in front of the container. The run
+  recorded as facts 3 and 6 saw no redirect on plain HTTP, so the deployment leaves the setting out. The variable is
+  the named fallback if the first deployment shows redirects; using it is recorded as an amendment. It is a setting,
+  not one of the `--dangerously` switches of decision 1.4, which are still never passed.
+- **The Azure MCP container is given `ASPNETCORE_URLS=http://+:8080`**, as Microsoft's sample does, so that the port
+  it listens on is written down and matches the ingress and the probes (decisions 1.5 and 4.4).
+- **A read-only root file system is not set for either container app** (decision 4.3). The Terraform provider in use
+  (`azurerm` 4.81.0) has no argument for it on `azurerm_container_app`. The image is proved to start read-only by
+  `scripts/image-proofs.sh`, in the dry run and before every publish.
+
 ## Alternatives considered
 
 | Alternative | Benefits | Drawbacks | Reason not selected |

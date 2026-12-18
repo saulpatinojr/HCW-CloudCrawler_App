@@ -1,0 +1,21 @@
+# Copy to terraform.tfvars (that name is ignored by git) and replace every value. docs/deploy-to-azure.md walks
+# through each one. The values below are placeholders that only make `terraform plan` syntactically happy.
+
+# The digest printed by the publish-images run of the release ("Published image" in its summary).
+image_ref = "docker.io/hybridcloudworks/img-cc-appliance-app@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+# Your Microsoft Entra directory (tenant) id.
+tenant_id = "00000000-0000-0000-0000-000000000002"
+
+# The subscriptions the Azure MCP identity may read (Reader, nothing else).
+reader_scopes = ["/subscriptions/00000000-0000-0000-0000-000000000001"]
+
+# The Application ID URI of the appliance's own API registration (README, "Signing in with Microsoft Entra").
+appliance_auth_audience = "api://00000000-0000-0000-0000-000000000003"
+
+# The Azure region and the short code your resource names use for it. Both are yours to choose.
+# location       = ...
+# location_short = ...
+
+# Azure MCP Server's usage telemetry to Microsoft: on by default (owner decision 2026-12-18). To turn it off:
+# azure_mcp_telemetry_enabled = false

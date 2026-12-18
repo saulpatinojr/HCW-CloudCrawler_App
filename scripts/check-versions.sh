@@ -2,11 +2,15 @@
 # The base image in infrastructure/docker/versions.env (PYTHON_IMAGE@PYTHON_IMAGE_DIGEST, and PYTHON_VERSION inside the
 # tag) equals every FROM in the Dockerfile that is not an earlier stage. Ported from the Cloud Assessor App's
 # scripts/check-versions.sh. Run by ci.yml (lint job) and `make lint`; exits non-zero on drift.
-# Usage: bash scripts/check-versions.sh [Dockerfile] [versions.env]
+# It also holds the Azure MCP Server image of the hosted run (ADR 0008): AZURE_MCP_IMAGE and AZURE_MCP_IMAGE_DIGEST in
+# versions.env must be <registry path>:<tag> and a sha256 digest, and the default of the Terraform variable
+# `azure_mcp_image_ref` must be that path at that digest, so the deployment code cannot drift from the recorded pin.
+# Usage: bash scripts/check-versions.sh [Dockerfile] [versions.env] [variables.tf]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 DOCKERFILE=${1:-infrastructure/docker/Dockerfile}
 VERSIONS=${2:-infrastructure/docker/versions.env}
+TF_VARIABLES=${3:-infrastructure/terraform/appliance-azure/variables.tf}
 image="$(sed -n 's/^PYTHON_IMAGE=//p' "$VERSIONS")"
 digest="$(sed -n 's/^PYTHON_IMAGE_DIGEST=//p' "$VERSIONS")"
 version="$(sed -n 's/^PYTHON_VERSION=//p' "$VERSIONS")"
@@ -70,4 +74,30 @@ while read -r -a words; do
   if [ "${as,,}" = as ] && [ -n "$name" ]; then stages="${stages}${name} "; fi
 done < <(grep -iE '^[[:space:]]*FROM[[:space:]]' <<<"$parsed")
 if [ "$seen" -eq 0 ]; then echo "::error file=${DOCKERFILE}::no FROM line"; exit 1; fi
+
+# The Azure MCP Server image: one line each in versions.env, and the same image and digest as the Terraform default.
+mcp_image="$(sed -n 's/^AZURE_MCP_IMAGE=//p' "$VERSIONS" | tr -d '\r')"
+mcp_digest="$(sed -n 's/^AZURE_MCP_IMAGE_DIGEST=//p' "$VERSIONS" | tr -d '\r')"
+if ! [[ "$mcp_image" =~ ^[a-z0-9.-]+(/[a-z0-9._-]+)+:[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "::error file=${VERSIONS}::AZURE_MCP_IMAGE must appear once as <registry>/<path>:<major.minor.patch>; it reads '${mcp_image}'"; exit 1
+fi
+if ! [[ "$mcp_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+  echo "::error file=${VERSIONS}::AZURE_MCP_IMAGE_DIGEST must appear once as sha256:<64 lowercase hex>; it reads '${mcp_digest}'"; exit 1
+fi
+mcp_want="${mcp_image%:*}@${mcp_digest}"
+if [ ! -f "$TF_VARIABLES" ]; then
+  echo "::error file=${TF_VARIABLES}::the Terraform variables file is missing, so the default of azure_mcp_image_ref cannot be compared with ${VERSIONS}"; exit 1
+fi
+# The `default = "..."` line inside the block `variable "azure_mcp_image_ref" { ... }`; the block ends at a `}` in
+# the first column.
+mcp_have="$(awk '
+  /^variable[ \t]+"azure_mcp_image_ref"[ \t]*\{/ { inside = 1; next }
+  inside && /^\}/ { inside = 0 }
+  inside && /^[ \t]*default[ \t]*=/ { line = $0; sub(/^[^"]*"/, "", line); sub(/".*$/, "", line); print line }
+' "$TF_VARIABLES")"
+if [ "$mcp_have" = "$mcp_want" ]; then
+  echo "ok azure_mcp_image_ref default ${mcp_have}"
+else
+  echo "::error file=${TF_VARIABLES}::the default of azure_mcp_image_ref is '${mcp_have}', but ${VERSIONS} records ${mcp_want}; change the two together"; bad=1
+fi
 exit $bad

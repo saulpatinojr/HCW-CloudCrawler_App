@@ -74,14 +74,39 @@ class _Done:
 
 
 class FakeGh:
-    def __init__(self, runs=None, jobs=None, list_error=None, view_error=None, garbage=False):
+    def __init__(
+        self,
+        runs=None,
+        jobs=None,
+        list_error=None,
+        view_error=None,
+        garbage=False,
+        variables=None,
+        image_runs=None,
+        variables_error=None,
+        variables_garbage=False,
+        image_list_error=None,
+    ):
         self.runs = runs if runs is not None else []
         self.jobs = jobs or {}  # run id -> {job name: conclusion}
         self.list_error, self.view_error, self.garbage = list_error, view_error, garbage
+        self.variables = variables or {}  # repository variables; DOCKERHUB_ENABLED is unset unless a test sets it
+        self.image_runs = image_runs if image_runs is not None else []  # dry runs of publish-images.yml
+        self.variables_error, self.variables_garbage = variables_error, variables_garbage
+        self.image_list_error = image_list_error
         self.calls: list[tuple[str, ...]] = []
 
     def __call__(self, *args: str):
         self.calls.append(args)
+        if args[:2] == ("variable", "list"):
+            if self.variables_error:
+                return _Done(1, "", self.variables_error)
+            listed = [{"name": n, "value": v} for n, v in self.variables.items()]
+            return _Done(0, "{nope" if self.variables_garbage else json.dumps(listed))
+        if args[:2] == ("run", "list") and "publish-images.yml" in args:
+            if self.image_list_error:
+                return _Done(1, "", self.image_list_error)
+            return _Done(0, json.dumps(self.image_runs))
         if args[:2] == ("run", "list"):
             if self.list_error:
                 return _Done(1, "", self.list_error)
@@ -300,3 +325,85 @@ def test_commands_that_hang_are_cut_off(monkeypatch):
 def test_it_runs_as_a_program_and_refuses_without_arguments():
     result = subprocess.run([sys.executable, "-I", str(SCRIPT)], capture_output=True, text=True, check=False)
     assert result.returncode == 2 and "--sha" in result.stderr
+
+
+# The same tag also publishes the appliance image once DOCKERHUB_ENABLED is true (publish-images.yml, ADR 0008), and a
+# published image cannot be taken back, so the image's own dry run must then be green on the commit as well.
+
+
+def with_image(sha: str, image_jobs, **more) -> FakeGh:
+    fake = FakeGh(
+        runs=[{"databaseId": 11, "headSha": sha}],
+        jobs={11: {"build": "success", "attest": "success"}, 21: image_jobs},
+        variables={"DOCKERHUB_ENABLED": "true"},
+        image_runs=[{"databaseId": 21, "headSha": sha}],
+        **more,
+    )
+    return fake
+
+
+@needs_git
+@pytest.mark.parametrize(
+    "variables", [{}, {"DOCKERHUB_ENABLED": "false"}, {"DOCKERHUB_ENABLED": "TRUE"}, {"OTHER": "true"}]
+)
+def test_while_image_publishing_is_off_no_image_dry_run_is_needed_and_the_check_says_so(
+    clone, monkeypatch, capsys, variables
+):
+    root, shas = clone
+    fake = green(shas[-1])
+    fake.variables = variables
+    assert run_main(monkeypatch, root, shas[-1], fake) == 0
+    assert "DOCKERHUB_ENABLED is not true, so this tag publishes no image" in capsys.readouterr().out
+    assert not any("publish-images.yml" in call for call in fake.calls), "the image runs are not even listed"
+
+
+@needs_git
+def test_with_image_publishing_on_a_green_image_dry_run_of_the_commit_is_safe(clone, monkeypatch, capsys):
+    root, shas = clone
+    fake = with_image(shas[-1], {"dry-run": "success", "publish": "skipped"})
+    assert run_main(monkeypatch, root, shas[-1], fake, "--tag", "v0.1.2") == 0
+    out = capsys.readouterr().out
+    assert f"image dry run https://github.com/{REPO}/actions/runs/21 built {shas[-1][:12]}: dry-run green" in out
+    listing = next(call for call in fake.calls if "publish-images.yml" in call)
+    for flag in ("--event", "workflow_dispatch", "--branch", "main", "--status", "success"):
+        assert flag in listing
+
+
+@needs_git
+def test_with_image_publishing_on_a_missing_image_dry_run_refuses_the_tag(clone, monkeypatch, capsys):
+    root, shas = clone
+    fake = with_image(shas[-1], {"dry-run": "success"})
+    fake.image_runs = [{"databaseId": 21, "headSha": shas[0]}]  # a dry run, but of another commit
+    assert run_main(monkeypatch, root, shas[-1], fake) == 1
+    out = capsys.readouterr().out
+    assert f"no successful dry run of publish-images.yml on main built {shas[-1][:12]}" in out
+    assert "gh workflow run publish-images.yml --ref main" in out and "NOT safe to tag" in out
+
+
+@needs_git
+@pytest.mark.parametrize(
+    ("image_jobs", "words"),
+    [({"dry-run": "failure"}, "dry-run was failure"), ({"publish": "skipped"}, "dry-run was not run")],
+)
+def test_an_image_dry_run_whose_job_is_not_green_does_not_count(clone, monkeypatch, capsys, image_jobs, words):
+    root, shas = clone
+    assert run_main(monkeypatch, root, shas[-1], with_image(shas[-1], image_jobs)) == 1
+    assert words in capsys.readouterr().out
+
+
+@needs_git
+@pytest.mark.parametrize(
+    ("more", "words"),
+    [
+        ({"variables_error": "HTTP 403"}, "could not read the repository variables: HTTP 403"),
+        ({"variables_garbage": True}, "could not read the repository variables"),
+        ({"image_list_error": "HTTP 500"}, "could not list the image dry runs: HTTP 500"),
+    ],
+)
+def test_when_github_cannot_say_whether_an_image_would_be_published_the_tag_is_refused(
+    clone, monkeypatch, capsys, more, words
+):
+    root, shas = clone
+    assert run_main(monkeypatch, root, shas[-1], with_image(shas[-1], {"dry-run": "success"}, **more)) == 1
+    out = capsys.readouterr().out
+    assert words in out and "NOT safe to tag" in out

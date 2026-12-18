@@ -66,7 +66,9 @@ Until the owner decides to build that enterprise package, treat this repository 
 
 ## Status
 
-First implementation slice. What exists today:
+First implementation slice. The version in this repository is 0.2.0 (`CHANGELOG.md` lists what it holds); it is
+the first version that carries the hosted connection, the image release workflow and the deployment code described
+further down. What exists today:
 
 - the engine's evidence, provenance, collection-run, decision, claim, drift,
   contradiction and review models, canonical hashing and redaction;
@@ -128,9 +130,21 @@ has not yet been exercised against a real managed identity:** no token was
 ever asked from Azure, no call to Azure was made, and the container image was
 never run. See "Connecting to a hosted Azure MCP Server" below.
 
+Also today, built and not yet used: **the image release and the deployment
+code** (the second follow-up of ADR 0008). A workflow, `publish-images.yml`,
+can publish the appliance image to Docker Hub, signed, when a version tag is
+pushed; it stays switched off until the owner does the steps under
+"Releasing the image" below. A Terraform folder,
+`infrastructure/terraform/appliance-azure/`, describes the two container apps,
+their two managed identities and the read-only access the hosted connection
+needs ([Deploy to Azure](docs/deploy-to-azure.md)). **No image has been
+published, nothing has been deployed, and no call to Azure or Docker Hub was
+made:** the workflow's files and the Terraform were checked on a computer and
+in tests only.
+
 Not yet: forwarding a person's own token to a hosted Azure MCP
-(on-behalf-of), a published container image and the Container Apps
-deployment code that the hosted connection needs to run anywhere, live
+(on-behalf-of), a first published image and a first deployment (the code for
+both exists; neither has been run), live
 collectors beyond the standard sequence, the persistent ledger, the
 `cost-ceiling` detector, the operator pane.
 The roadmap is section 22 of the proposal; nothing here is production.
@@ -193,9 +207,10 @@ It is **off by default**, and it changes nothing for the other modes.
 **What has and has not been run.** The connection is tested on this computer against a fake server and a fake
 identity, and the real Azure MCP Server 3.0.0 answers it over HTTP on this computer's own address (`initialize` and
 `tools/list` only). It has **not** been exercised against a real managed identity: no token was ever asked from
-Azure, no call to Azure was made, and the container image was never run. The image and the deployment code that
-would run it in Azure are the next piece of work and do not exist yet, so today there is nowhere hosted to switch
-this on. [VALIDATION.md](VALIDATION.md) has the detail.
+Azure, no call to Azure was made, and the container image was never run. The workflow that publishes the image
+("Releasing the image" below) and the deployment code that would run it in Azure
+([Deploy to Azure](docs/deploy-to-azure.md)) now exist, but no image has been published and nothing has been
+deployed, so today there is still nowhere hosted to switch this on. [VALIDATION.md](VALIDATION.md) has the detail.
 
 **How it signs in, and what it holds.** A managed identity is an identity Azure gives to a running resource, with no
 password or key that anyone holds. When a run starts, the appliance asks its own container's identity endpoint (a
@@ -512,7 +527,7 @@ this repository, pinned by URL and sha256 (ADR 0002). A release is one tag, and
 **a `v*` tag can never be moved or deleted once it is pushed** (see "Branch
 and tag protection"). Releases are listed at
 [github.com/saulpatinojr/HCW-CloudCrawler_App/releases](https://github.com/saulpatinojr/HCW-CloudCrawler_App/releases);
-the `v0.1.0` page appears there only at the very end of a successful run (until then no release is visible to
+a release's page (for example `v0.2.0`) appears there only at the very end of a successful run (until then no release is visible to
 the public).
 
 **What the checks can and cannot do.** The checks below run on GitHub *after*
@@ -560,8 +575,10 @@ order, and the release becomes public only as the very last step of the third:
    `cloud_crawler_core-<version>.intoto.jsonl`, and only then
    makes it public. A failure before that last step leaves no public release.
 4. `pypi` (tag runs only): nothing is published to PyPI unless the repository
-   variable `PYPI_ENABLED` is `true` (it is not set). No container image is published
-   by any workflow.
+   variable `PYPI_ENABLED` is `true` (it is not set).
+
+The same tag also starts a second workflow, `publish-images.yml`, which publishes the appliance image. It is
+separate from the four jobs above and is switched off until the owner turns it on; see "Releasing the image" below.
 
 Two things about what is checked. First, GitHub may report a sha256 ("digest") for each uploaded file. When it does, the
 job compares it with the attested file; when it reports none, the job prints a notice and does **not** call the file
@@ -605,7 +622,7 @@ in one pull request (`make lock` updates `uv.lock`).
 
 ### Release steps
 
-1. **Check the changelog, and the pull requests.** `CHANGELOG.md` has the `## [0.1.1] - 2026-11-03` section holding
+1. **Check the changelog, and the pull requests.** `CHANGELOG.md` has the `## [0.2.0] - 2026-12-18` section holding
    everything that ships, and nothing under `[Unreleased]`. If you tag on a different day, change the date in that heading
    in a pull request first (the notes come from that section; a tag is refused while `[Unreleased]` has entries or the
    section has no valid date, and a date more than a week old only gives a warning). Keep both `pyproject.toml` files,
@@ -628,9 +645,21 @@ in one pull request (`make lock` updates `uv.lock`).
    a rehearsal and is never attached to a release) in the artifact `cloud-crawler-core-provenance`. The `attest` job is why this step is required: the attestation steps are the one
    part nothing else can rehearse, and if they fail on the real tag, that tag is lost for good. The price is two permanent
    entries in the public signing log that name `refs/heads/main`; they cannot be mistaken for a release, because the tag
-   run only accepts attestations for `refs/tags/v0.1.1`. Without `-f attest=true` only `build` runs, which is a
+   run only accepts attestations for `refs/tags/v0.2.0`. Without `-f attest=true` only `build` runs, which is a
    cheaper check of the changelog and the build but does not satisfy step 3. If the run is red, read the message, fix
    `main` in a pull request, and run this step again.
+
+   **Once image publishing is switched on** (the repository variable `DOCKERHUB_ENABLED` is `true`; see "Releasing
+   the image"), the tag also publishes the appliance image, so the image's own dry run must be green on the same
+   commit too. bash or PowerShell:
+
+   ```bash
+   gh workflow run publish-images.yml --repo saulpatinojr/HCW-CloudCrawler_App --ref main
+   ```
+
+   Wait until its `dry-run` job is green on
+   [its Actions page](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/workflows/publish-images.yml).
+   While `DOCKERHUB_ENABLED` is not `true`, the tag publishes no image and this extra dry run is not needed.
 3. **Check, then tag the commit the dry run built.** Do not tag whatever `git pull` gives you. `main` may have moved since
    the dry run, and a tag on an older commit would run that commit's older workflow. PowerShell, from your clone of this
    repository:
@@ -639,46 +668,55 @@ in one pull request (`make lock` updates `uv.lock`).
    git switch main
    git pull origin main
    $sha = git rev-parse origin/main
-   uv run python scripts/pre-tag-check.py --sha $sha --tag v0.1.1
+   uv run python scripts/pre-tag-check.py --sha $sha --tag v0.2.0
    ```
 
    (`git pull` only brings your copy up to date; what gets tagged is `$sha`.) The check prints `ok:` lines and ends with
    `safe to tag`, or prints `error:` lines and ends with `NOT safe to tag`. It fails unless `$sha` is a full commit id
    that is the tip of `origin/main` (or is identical to the tip in `.github` and `scripts`), unless a dry run on `main`
    was green for exactly that commit with `build` **and** `attest` successful, and unless the tag does not exist in your
-   clone. If `main` has moved since the dry run, run step 2 again first. Only after `safe to tag`:
+   clone. It also reads the repository variable `DOCKERHUB_ENABLED`: when it is `true`, the check fails unless a dry
+   run of `publish-images.yml` was green for exactly that commit too; when it is not, the check prints that this tag
+   publishes no image. If `main` has moved since the dry run, run step 2 again first. Only after `safe to tag`:
 
    ```powershell
-   git tag -a v0.1.1 $sha -m "cloud-crawler-core 0.1.1"
-   git push origin v0.1.1
+   git tag -a v0.2.0 $sha -m "cloud-crawler-core 0.2.0"
+   git push origin v0.2.0
    ```
 
 4. **Check the result.** The run for the tag is green (all of `build`, `attest` and `release`), and
-   [the release page](https://github.com/saulpatinojr/HCW-CloudCrawler_App/releases/tag/v0.1.1)
-   lists three assets: `cloud_crawler_core-0.1.1-py3-none-any.whl`,
-   `cloud_crawler_core-0.1.1.tar.gz` and `cloud-crawler-core.cdx.json`. A release made after `v0.1.1` lists a fourth,
-   the provenance file `cloud_crawler_core-<version>.intoto.jsonl`. To check where a wheel came from:
+   [the release page](https://github.com/saulpatinojr/HCW-CloudCrawler_App/releases/tag/v0.2.0)
+   lists four assets: `cloud_crawler_core-0.2.0-py3-none-any.whl`,
+   `cloud_crawler_core-0.2.0.tar.gz`, `cloud-crawler-core.cdx.json` and the provenance file
+   `cloud_crawler_core-0.2.0.intoto.jsonl`. (`v0.1.0` and `v0.1.1` list three: the provenance file is attached from
+   the first release after `v0.1.1`, which is this one.) To check where a wheel came from, download it and run
+   (bash or PowerShell):
 
    ```bash
-   gh attestation verify cloud_crawler_core-0.1.1-py3-none-any.whl --repo saulpatinojr/HCW-CloudCrawler_App --signer-workflow saulpatinojr/HCW-CloudCrawler_App/.github/workflows/publish-core.yml --source-ref refs/tags/v0.1.1
+   gh attestation verify cloud_crawler_core-0.2.0-py3-none-any.whl --repo saulpatinojr/HCW-CloudCrawler_App --signer-workflow saulpatinojr/HCW-CloudCrawler_App/.github/workflows/publish-core.yml --source-ref refs/tags/v0.2.0
    ```
 
-   For a release that carries the provenance file, download the wheel and the `.intoto.jsonl` file into one folder and
-   check the wheel against the file (bash or PowerShell; it prints `Verification succeeded!`, and an error that starts
-   `Error: verifying with issuer` means the wheel is not the one that was built). The file name below is the one the
-   next release, `v0.1.2`, will carry; change the version to the release you downloaded:
+   To check the wheel against the provenance file instead of asking GitHub, download the wheel and the
+   `.intoto.jsonl` file into one folder and run this there (bash or PowerShell; it prints `Verification succeeded!`,
+   and an error that starts `Error: verifying with issuer` means the wheel is not the one that was built):
 
    ```bash
-   gh attestation verify cloud_crawler_core-0.1.2-py3-none-any.whl --repo saulpatinojr/HCW-CloudCrawler_App --bundle cloud_crawler_core-0.1.2.intoto.jsonl --signer-workflow saulpatinojr/HCW-CloudCrawler_App/.github/workflows/publish-core.yml --source-ref refs/tags/v0.1.2
+   gh attestation verify cloud_crawler_core-0.2.0-py3-none-any.whl --repo saulpatinojr/HCW-CloudCrawler_App --bundle cloud_crawler_core-0.2.0.intoto.jsonl --signer-workflow saulpatinojr/HCW-CloudCrawler_App/.github/workflows/publish-core.yml --source-ref refs/tags/v0.2.0
    ```
 
-   **Not run** in that form: no release carries the file yet. What was run is recorded in `VALIDATION.md`
+   **Not run** in that form: `v0.2.0` is the first release to carry the file, so until it is published there is
+   nothing to run the second command on. What was run is recorded in `VALIDATION.md`
    ("The provenance file on the release").
 
-5. **Adopt it in the AddOn (first time only).** See the next section: the AddOn's `core-update.yml` does **not** pick up
-   the first release by itself.
+5. **The AddOn adopts it by itself.** The AddOn already pins `v0.1.1`, so its `core-update.yml` (it runs every six
+   hours, or when started by hand) opens the pull request that moves the pin to the new release. Only the very first
+   adoption was made by hand; the next section records how.
 
 ### Adopting 0.1.0 in the AddOn (first time)
+
+**This was done once, on 2026-10-26, and is kept as a record.** The AddOn has carried a `# CORE_REF` line ever since
+(it pins `v0.1.1` today), so a new release needs none of the steps below. The text is as it was written before that
+first adoption.
 
 The AddOn's
 [`core-update.yml`](https://github.com/saulpatinojr/HCW-CloudCrawler_AddOn/blob/main/.github/workflows/core-update.yml)
@@ -717,7 +755,7 @@ the engine is not adopted yet; nothing to bump" and opens no pull request. The f
 
 ### If a release goes wrong
 
-The tag stays (it cannot be deleted), so version `0.1.0` can only ever mean the commit it was pushed on.
+The tag stays (it cannot be deleted), so version `0.2.0` can only ever mean the commit it was pushed on.
 **What "Re-run failed jobs" does:** it runs the workflow file *as it is in the tagged commit*, and it reuses
 the files built by that run. A fix merged to `main` afterwards cannot reach it. So a re-run helps only when the failure
 was temporary (a network error, a GitHub outage); it cannot fix a mistake in the workflow, the scripts or the changelog.
@@ -731,24 +769,24 @@ leftover draft makes a re-run stop with a message saying so.
 
 | What happened | What the public sees | What to do |
 | --- | --- | --- |
-| `build` or `attest` failed | No release at all | If the cause was temporary, "Re-run failed jobs". Otherwise see "Publishing by hand" below if the artifact and the attestations exist, or fix `main` and ship `0.1.1` (all six version places and a changelog section). |
-| `release` failed before its last step | No release. A draft may be listed, visible only to writers | Delete the draft (above). Then "Re-run failed jobs" if temporary; if GitHub refused with 403 or 404, see "Publishing by hand"; otherwise ship `0.1.1`. |
+| `build` or `attest` failed | No release at all | If the cause was temporary, "Re-run failed jobs". Otherwise see "Publishing by hand" below if the artifact and the attestations exist, or fix `main` and ship `0.2.1` (all six version places and a changelog section). |
+| `release` failed before its last step | No release. A draft may be listed, visible only to writers | Delete the draft (above). Then "Re-run failed jobs" if temporary; if GitHub refused with 403 or 404, see "Publishing by hand"; otherwise ship `0.2.1`. |
 | `release` succeeded, `pypi` failed (only if `PYPI_ENABLED` is `true`) | The release is complete and public | Fix the PyPI side and "Re-run failed jobs" (only `pypi` runs). |
-| A release went public with a wrong file | A wrong release | The AddOn may already have pinned the wheel's sha256, so never replace files under the same version. Delete the release and its assets, fix `main`, and ship `0.1.1`. |
+| A release went public with a wrong file | A wrong release | The AddOn may already have pinned the wheel's sha256, so never replace files under the same version. Delete the release and its assets, fix `main`, and ship `0.2.1`. |
 
 **Publishing by hand, when the tag is burned but the built and attested files are fine.** Use this instead of shipping
-`0.1.1` when `build` and `attest` were green on the tag run, the `release` job could not publish, and no release for the tag was ever
+`0.2.1` when `build` and `attest` were green on the tag run, the `release` job could not publish, and no release for the tag was ever
 public. It creates the release for the same tag from the same files, with your own GitHub sign-in instead of the workflow's
 token. The run's artifact is kept for 90 days. bash (Git Bash on Windows works), from a clone of this repository on `main`,
 with the id of the tag run from `gh run list --repo saulpatinojr/HCW-CloudCrawler_App --workflow publish-core.yml --event push --limit 5`
-(use the run for `v0.1.0`; call its id `RUN`):
+(use the run for `v0.2.0`; call its id `RUN`):
 
 ```bash
 gh run download RUN --repo saulpatinojr/HCW-CloudCrawler_App -n cloud-crawler-core-release-files -D release-files
 gh run download RUN --repo saulpatinojr/HCW-CloudCrawler_App -n cloud-crawler-core-provenance -D release-files/provenance
 (cd release-files && sha256sum --check --strict SHA256SUMS)
-python scripts/release-publish.py verify-attestations --dir release-files/dist --repo saulpatinojr/HCW-CloudCrawler_App --workflow .github/workflows/publish-core.yml --source-ref refs/tags/v0.1.0 --source-digest "$(git rev-parse 'v0.1.0^{commit}')" --provenance-dir release-files/provenance
-python scripts/release-publish.py publish --repo saulpatinojr/HCW-CloudCrawler_App --tag v0.1.0 --dir release-files
+python scripts/release-publish.py verify-attestations --dir release-files/dist --repo saulpatinojr/HCW-CloudCrawler_App --workflow .github/workflows/publish-core.yml --source-ref refs/tags/v0.2.0 --source-digest "$(git rev-parse 'v0.2.0^{commit}')" --provenance-dir release-files/provenance
+python scripts/release-publish.py publish --repo saulpatinojr/HCW-CloudCrawler_App --tag v0.2.0 --dir release-files
 ```
 
 The second download is the provenance file, which exists only for a tag run made after `v0.1.1` (the script refuses to
@@ -768,7 +806,201 @@ Immutable releases are currently off for this repository (checked on 2026-10-25 
 ([GitHub documentation](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)),
 a published release can no longer be edited or have files added, and its tag is locked. The draft-then-publish order here
 is the order GitHub recommends for that, so the pipeline keeps working; the only change is that a wrong public release then
-can never be repaired in place, only superseded by `0.1.1`.
+can never be repaired in place, only superseded by `0.2.1`.
+
+## Releasing the image
+
+The appliance image is the packaged copy of this program that a hosting service can run. It is published to Docker
+Hub (a public registry of images) as `docker.io/hybridcloudworks/img-cc-appliance-app` by the workflow
+`.github/workflows/publish-images.yml`
+([ADR 0008](docs/adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md), decision 5).
+
+> **Status: built, never used.** No image has been published. The workflow has never run on GitHub, and Docker was
+> not available where it was written, so the image was not even built there. Everything below describes what the
+> files are written to do; the tests check the files as text and run the scripts against stand-ins.
+
+**What starts it, and what each start does.**
+
+- **Run workflow (a manual run) is a dry run.** It builds the image on GitHub's runner, proves that it behaves as
+  promised (`scripts/image-proofs.sh`: it refuses to start with a client secret present, refuses to start without
+  sign-in, runs as user 10001 and not as root, carries no pip, no Node.js and no cloud SDK, and starts on a read-only
+  file system), scans it for known vulnerabilities (`scripts/scan-image.sh`, the same scan as the weekly one) and
+  stops. It cannot publish: that job may only read the repository, and it never logs in anywhere.
+- **Only a pushed version tag publishes**, and only while the repository variable `DOCKERHUB_ENABLED` is `true`. A
+  repository variable is a named setting stored on the repository; this one is the on/off switch. The tag is the
+  same `vMAJOR.MINOR.PATCH` tag that releases the engine, so one tag releases both.
+
+**What the publishing job does, in order.** It checks the tag against every place that names the version. It logs
+in to Docker Hub through an **OIDC connection**: GitHub proves which repository, workflow and tag is asking, and
+Docker hands back a token that lasts fifteen minutes. No password or access token is stored anywhere. Before it
+builds anything, it asks Docker Hub whether this version's tag already exists, and stops if it does, so a published
+version is never rebuilt or moved. It builds the
+image once and pushes it **by digest with no tag** (a digest is the image's checksum, `sha256:` and 64 characters,
+which names exactly one image for ever). It pulls that exact digest back, runs the same proofs and the same scan on
+it, and signs it with **cosign** (a signing tool; "keyless" means it gets a one-time certificate that names this
+workflow and tag, so there is no signing key to keep or lose), attaching a signed statement of which run built it.
+It verifies the signature. Only then does it give the digest two tags, `v<version>` and `sha-<commit>`. The run's
+summary prints the digest to deploy and the command that checks its signature.
+
+**It does not touch the engine release.** `publish-core.yml` and `publish-images.yml` both start on the tag and
+share nothing. The image workflow never writes to the repository or to the GitHub Release, so the release page still
+holds exactly the engine's four files. Either one can succeed when the other fails.
+
+**Two things to know before the first tag.**
+
+- **The first real version tag is the first time the login, the push, the signing and the verification run at
+  all.** The Docker Hub rule you create in step 2 trusts version tags only, so a run on `main` cannot log in, and a
+  dry run therefore cannot rehearse those steps. If one of them fails on the tag, that version gets no published
+  image. The engine wheel is not affected, because it is released by the other workflow. The fix is merged to
+  `main` and the image ships with the next version.
+- **A published image cannot be taken back.** Anyone can pull it at once. Its tag can be removed on Docker Hub, but
+  whoever pulled it by digest keeps it. That is why a manual run publishes nothing and the tag is yours to push.
+
+### Before the first image release, once
+
+These steps are yours: they need your Docker and GitHub accounts. The Docker pages could not be opened from the
+session that wrote this. Step 2 describes the ruleset screen as it looked on 2026-12-18 in your own screenshots of
+the sibling NetworkEyes connection, which works with the same kind of subject claim; step 1 is the click path
+recorded for the sibling repositories and was not re-checked. Docker's own guide is
+[OIDC connections](https://docs.docker.com/security/authentication/oidc-connections/create-manage/) (a link taken
+from the NetworkEyes App's workflow, not opened here). If a page looks different, stop and ask before guessing.
+
+Do step 1 before step 2: in the ruleset the repository is chosen from a list, not typed, so it has to exist first.
+
+1. **Create the Docker Hub repository.** Open <https://hub.docker.com/>, switch to the **hybridcloudworks**
+   organisation, and choose **Create repository**.
+   - Name: `img-cc-appliance-app`
+   - Description: `Cloud Crawler appliance image, published by HCW-CloudCrawler_App.`
+   - Visibility: **Public**
+
+   It worked when <https://hub.docker.com/r/hybridcloudworks/img-cc-appliance-app> opens and shows an empty
+   repository. If the name is refused as taken, stop: do not pick another name, because the workflow and the
+   deployment code both use this one.
+
+2. **Create the OIDC connection.** Open <https://app.docker.com/>, choose the **hybridcloudworks** organisation,
+   then **Identity & auth**, **OIDC connections**, **Create OIDC connection**.
+   - Provider: **GitHub Actions**
+   - Name: `cnt-cc-appliance-app`
+   - Add one ruleset (on a connection that already exists, the **Edit** button opens the same screen):
+     - Name: `rule-cc-release`
+     - Subject claim: `repo:saulpatinojr@34853639/HCW-CloudCrawler_App@1427952504:ref:refs/tags/v*`
+     - **Read public repositories**: tick this box. The job pulls the image it has just pushed back by its checksum
+       to prove and scan it, and that needs read access. After saving, the box shows as a row `*/*/public` with
+       the scope `SCOPE-IMAGE-PULL`.
+     - **Repository**: open the pull-down and select `hybridcloudworks/img-cc-appliance-app` (it is listed because
+       you created it in step 1). In the **Scopes** pull-down beside it, choose `SCOPE-IMAGE-PUSH` and nothing else.
+     - Do not use **Add repository**: this connection is for one repository.
+     - **Docker Build Cloud**, Scopes: leave empty.
+   - Add **no** ruleset for `main`: nothing on `main` logs in.
+
+   The two numbers in the subject claim are GitHub's own ids for your account and for this repository, so renaming
+   either never breaks the rule; they are public, not secrets. **What the rule trusts:** any workflow in this
+   repository that runs for a tag starting with `v`, not only `publish-images.yml`. What limits who can create such
+   a tag is the repository's "Protect release tags" ruleset (see "Branch and tag protection"), so keep that ruleset
+   in place. It worked when the connection is listed and shows a **connection id** (a long code in five groups
+   separated by hyphens) and the ruleset shows two rows: `*/*/public` with `SCOPE-IMAGE-PULL`, and
+   `hybridcloudworks/img-cc-appliance-app` with `SCOPE-IMAGE-PUSH`. Copy the connection id for the next step. It is
+   an identifier, not a secret.
+
+3. **Store the connection id on the repository.** PowerShell; the line asks for the id, so nothing is retyped:
+
+   ```powershell
+   $conn = Read-Host "Docker Hub OIDC connection id"; gh variable set DOCKERHUB_CONNECTION --body $conn --repo saulpatinojr/HCW-CloudCrawler_App
+   ```
+
+   It worked when this line lists `DOCKERHUB_CONNECTION` (PowerShell or bash):
+
+   ```powershell
+   gh variable list --repo saulpatinojr/HCW-CloudCrawler_App
+   ```
+
+   If it is missing, run the first line again. If `gh` says you are not signed in, run `gh auth login` first.
+
+4. **Run the dry run.** PowerShell or bash:
+
+   ```powershell
+   gh workflow run publish-images.yml --repo saulpatinojr/HCW-CloudCrawler_App --ref main
+   ```
+
+   Open [the workflow's Actions page](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/workflows/publish-images.yml)
+   and wait for the newest run. It worked when the `dry-run` job is green, the `publish` job is shown as skipped,
+   and the run's summary says "Nothing was pushed, tagged or signed, and there was no Docker Hub login." If it is
+   red, do not go on: open the failed step, and fix `main` in a pull request (a red scan step means the base image
+   needs updating; see "Image scan and accepted risk"). This is the first time the workflow runs anywhere, so a
+   failure here is possible and costs nothing.
+
+5. **Switch publishing on.** Before you run this, know that it **cannot be undone for a version once its tag is
+   pushed**: from then on every version tag publishes an image that anyone can pull. PowerShell or bash:
+
+   ```powershell
+   gh variable set DOCKERHUB_ENABLED --body true --repo saulpatinojr/HCW-CloudCrawler_App
+   ```
+
+   It worked when `gh variable list --repo saulpatinojr/HCW-CloudCrawler_App` shows `DOCKERHUB_ENABLED` with the
+   value `true`. To switch publishing off again before any tag, set it to `false` with the same command.
+
+6. **Release.** Follow "Release steps" under "Releasing the engine" above; nothing about the tag changes. Step 2
+   there now includes the image's dry run, and step 3's check refuses the tag unless that dry run was green on the
+   commit you are tagging. The tag is pushed by you.
+
+7. **Check the result.** On [the workflow's Actions page](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/workflows/publish-images.yml)
+   the run for the tag is green and its summary has a heading "Published image" with one line of the form
+   `docker.io/hybridcloudworks/img-cc-appliance-app@sha256:` followed by 64 characters. That whole line is the value
+   the deployment needs ([Deploy to Azure](docs/deploy-to-azure.md)). The summary also prints a `cosign verify`
+   command; pasted into a window that has [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3
+   or later, it ends with a list of checks that were made, and an error means the image is not the one this
+   workflow signed. **Not run:** no image exists yet, so that command has never been tried.
+
+### If the image release goes wrong
+
+| What happened | What the public sees | What to do |
+| --- | --- | --- |
+| The `publish` job was skipped | Nothing | `DOCKERHUB_ENABLED` is not `true`, or the run was a manual one. That is the designed behaviour. |
+| It failed at "DOCKERHUB_CONNECTION holds a connection id" | Nothing | Do step 3 again, then **Re-run failed jobs** on the run. |
+| It failed at the version check | Nothing | The tag and the versions disagree. The engine release fails the same way; see "If a release goes wrong" above. |
+| It failed at the login | Nothing | The connection or its ruleset does not match step 2 (most often the subject claim). Correct it in Docker, then **Re-run failed jobs**. |
+| It failed at "This version is not already published", saying the version is already published | The published image, unchanged | Nothing. This is a re-run of a release whose image is already out, and the job is built to refuse it. Do not try again. |
+| It failed at "This version is not already published", saying it could not tell | Nothing new | Docker Hub did not give a clear answer. Nothing was built or pushed. **Re-run failed jobs**. |
+| It failed at a proof or at the scan | No version tag and no signature. An image with no version tag is left on Docker Hub | Remove the leftover (steps below). Fix `main` in a pull request and release the next version. |
+| It failed at signing or verifying | No version tag. An image with no version tag is left on Docker Hub, and perhaps its signature | If the cause looks temporary (Sigstore or Docker did not answer), **Re-run failed jobs** once, knowing what that does: it builds a **new** image with a new checksum, and the earlier one and its signature stay on Docker Hub, so remove them afterwards (steps below). Otherwise remove the leftover, fix `main`, and release the next version. |
+| It failed at the tag step, and the tag `v<version>` does not exist on Docker Hub | No version tag. A signed image with no version tag is left on Docker Hub | **Re-run failed jobs** once. It builds a **new** image, so remove the earlier one and its signature afterwards (steps below). |
+| It failed at the tag step, and the tag `v<version>` exists on Docker Hub (only `sha-<commit>` is missing) | The version is published | **Do not re-run**: the job would be refused, and nothing needs repair. The version tag and the checksum are what deployments use; the `sha-<commit>` tag is a convenience for finding the commit and can stay missing. |
+
+To see which of the last two rows applies, open
+<https://hub.docker.com/r/hybridcloudworks/img-cc-appliance-app/tags> and look for the tag `v` followed by the
+version.
+
+**What a re-run does.** **Re-run failed jobs** runs the workflow file as it is in the tagged commit, so it helps
+only when the cause was outside the repository. It also **builds the image again**, and the second build is a
+different image with a different checksum, because every build picks up the Debian security updates of that moment.
+So a re-run never repeats the first attempt: it makes a new image and leaves the first one, and its signature if it
+got that far, on Docker Hub for you to remove. And a published version never changes: before it builds anything,
+the job asks Docker Hub whether the tag `v<version>` already exists, and stops if it does (or if it cannot get a
+clear answer). A mistake in the workflow or a script cannot be repaired for that tag: that version has no image, the
+engine wheel is unaffected, and the next version carries the fix.
+
+**Removing an image that was pushed but never tagged.** When a proof, the scan or the signing fails after the
+push, the image is on Docker Hub under its digest with no tag pointing at it. Nothing uses it and no deployment
+can name it by a tag, but it stays until someone removes it.
+
+1. Find the digest. Open the failed run on
+   [the workflow's Actions page](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/workflows/publish-images.yml),
+   open the step "Pull that exact digest back into the runner's own Docker", and copy the `sha256:` value it
+   printed.
+2. Open the repository's Tags page, <https://hub.docker.com/r/hybridcloudworks/img-cc-appliance-app/tags>, signed
+   in as an owner of the **hybridcloudworks** organisation.
+3. Look for an entry with that digest. An image without a tag may be shown as untagged or may not be listed on
+   this page at all; if you cannot see it, open **Image Management** for the repository (on the repository's own
+   page in Docker Hub) and look under images and manifests for the same digest. Entries whose name starts
+   `sha256-` belong to cosign: they are the signature of an image, and one with the same characters as your digest
+   goes with it.
+4. **This deletes, and cannot be undone.** Select only the entries with the digest from step 1, and delete them.
+   Do not delete an entry that has a `v` or `sha-` tag: that is a published release.
+5. It worked when the digest no longer appears. If you are unsure which entry is which, leave it: an image with no
+   tag harms nothing, and asking first costs less than deleting a release.
+
+Where exactly Docker Hub lists an image that has no tag was **not checked** from the session that wrote this; steps
+3 and 4 name both places it can be.
 
 ## Repository layout
 
@@ -779,9 +1011,12 @@ src/cloud_crawler_appliance/   the appliance application: edition guard, config,
 tests/                         unit, security, contract (Azure MCP 3.0.0 snapshot) and acceptance suites
 samples/                       fictional Resource Graph exports, decisions and recorded Azure MCP results
                                (subscription 00000000-0000-0000-0000-000000000001)
-infrastructure/docker/         the hardened Dockerfile and the pinned base image
-scripts/                       the lockfile check, the release version guard, the pre-tag check, the release publisher, the release wheel verifier, the image scan and the documentation site builder
-.github/workflows/             ci, security, image-scan, codeql, dependency-review, pages (the documentation site), publish-core (the whole release), repository-admin
+infrastructure/docker/         the hardened Dockerfile, the pinned base image and the pinned Azure MCP Server image
+infrastructure/terraform/      appliance-azure: the deployment code for Azure Container Apps (planned and tested, never applied here)
+scripts/                       the lockfile check, the release version guard, the pre-tag check, the release publisher, the release wheel verifier, the image scan,
+                               the image proofs, the image signing and verifying scripts and the documentation site builder
+.github/workflows/             ci, security, image-scan, codeql, dependency-review, pages (the documentation site), publish-core (the engine release),
+                               publish-images (the image release), repository-admin
 docs/adr/                      this edition's decisions
 ```
 
@@ -811,11 +1046,41 @@ docs/adr/                      this edition's decisions
 Two GitHub rulesets protect this repository. They are applied by the owner-approved `repository-admin` workflow
 (tasks `protect-main` and `protect-release-tags`) and can be checked under Settings, Rules, Rulesets:
 
-- **Protect main:** `main` cannot be deleted or force-pushed, changes arrive through a pull request, and the six
-  checks `lint`, `test`, `contract`, `pip-audit`, `secret-scan` and `image` must pass.
+- **Protect main:** `main` cannot be deleted or force-pushed, changes arrive through a pull request, and the seven
+  checks `lint`, `test`, `contract`, `pip-audit`, `secret-scan`, `image` and `terraform` must pass. **`terraform`
+  was added to the list in the repository on 2026-12-18 and is not yet in the live ruleset:** until you do the steps
+  below, the `terraform` check runs on every pull request but GitHub does not require it.
 - **Protect release tags:** a `v*` tag cannot be moved or deleted once pushed. This is a repository rule that the owner
   could lift, not a law of GitHub (see "Last resort: lifting the tag rule" under "Releasing the engine"). Check the
   version before tagging.
+
+**Making `terraform` a required check (once, after the pull request that added it is merged).** The ruleset on
+GitHub is only changed by the `repository-admin` workflow, and every run of it waits for your approval. Do this
+after the pull request is merged and after any other open pull request has been brought up to date with `main`: a
+pull request whose branch is older than the `terraform` job cannot report that check, and once the check is required
+GitHub would hold such a pull request until its branch is updated.
+
+1. See what would change, without changing anything. PowerShell or bash:
+
+   ```powershell
+   gh workflow run repository-admin.yml --repo saulpatinojr/HCW-CloudCrawler_App --ref main -f task=protect-main
+   ```
+
+2. Open [the workflow's Actions page](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/workflows/repository-admin.yml),
+   open the newest run, choose **Review deployments**, tick `admin-ops`, and choose **Approve and deploy**. It worked
+   when the run is green and its log has the line "The update removes and weakens nothing that is live." and, under
+   "The update would ADD or CHANGE these (not weaker):", the required check `terraform` and nothing else. If it lists
+   anything else, stop and ask before going on.
+3. Make the change. This alters the rules of `main`; it can be reversed by running the workflow again from a commit
+   whose list does not have the check, with "allow weakening" ticked. PowerShell or bash:
+
+   ```powershell
+   gh workflow run repository-admin.yml --repo saulpatinojr/HCW-CloudCrawler_App --ref main -f task=protect-main -f apply=true
+   ```
+
+4. Approve that run the same way as in step 2. It worked when the run is green and
+   [the ruleset page](https://github.com/saulpatinojr/HCW-CloudCrawler_App/settings/rules) shows `terraform` among
+   the required status checks of "Protect main". If the run is red, nothing was changed; read its last lines.
 
 ## Image scan and accepted risk
 
@@ -823,7 +1088,7 @@ The appliance image is built on a Debian base image, and Debian packages sometim
 fixed version yet. So that the same findings do not keep resurfacing without anyone deciding about them, the workflow
 `.github/workflows/image-scan.yml` builds the image and scans it with Trivy every Monday at 05:37 UTC, on **Run workflow**,
 and on a pull request that changes `infrastructure/docker/`, `requirements.lock.txt` or the scan files. It is not one of
-the six required checks: a vulnerability published tomorrow must not block an unrelated pull request.
+the required checks: a vulnerability published tomorrow must not block an unrelated pull request.
 
 - **It fails** (red run) on a HIGH or CRITICAL vulnerability that has a fix available and that `.trivyignore.yaml` does
   not accept. The answer is to update the base image (see `infrastructure/README.md`).
