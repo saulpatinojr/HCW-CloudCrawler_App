@@ -13,6 +13,54 @@ once, merge one before rebasing the next.
 
 ### Added
 
+- **The appliance image can now be published, and the code that deploys it to Azure exists. Both are built and
+  neither has been used: no image was published, nothing was deployed, and no call to Azure or Docker Hub was made.**
+  This is the second follow-up of
+  [ADR 0008](docs/adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md). Publishing stays switched off
+  until the owner does the steps in the README ("Releasing the image").
+  - *A new workflow, `publish-images.yml`.* Started by hand it is a dry run: it builds the image, proves it behaves
+    as promised, scans it, and stops, with read-only permissions and no login. Only a pushed version tag publishes,
+    and only while the repository variable `DOCKERHUB_ENABLED` is `true`. It signs in to Docker Hub through an OIDC
+    connection (a short-lived proof of which repository and tag is asking), so no password or token is stored
+    anywhere. It pushes the image by its checksum with no tag, runs the same proofs and scan on that exact image,
+    signs it with cosign without any stored key, verifies the signature, and only then adds the tags `v<version>`
+    and `sha-<commit>`. The image is `docker.io/hybridcloudworks/img-cc-appliance-app`.
+  - *It runs beside the engine release and shares nothing with it.* The same tag still releases the engine wheel
+    through `publish-core.yml`. The image workflow never writes to the repository or to the GitHub Release, so the
+    release page holds exactly the engine's four files as before, and either workflow can succeed when the other
+    fails. **Nothing changes for the AddOn.**
+  - *The first real version tag is the first time the login, the push, the signing and the verification run.* The
+    Docker Hub rule trusts version tags only, so a dry run cannot rehearse them. A failure there costs that
+    version's image, not the engine wheel.
+  - *Three new scripts.* `scripts/image-proofs.sh` runs an image and checks the promises: it refuses to start with a
+    client secret present or without sign-in, runs as user 10001, carries no pip, no Node.js and no cloud SDK, and
+    starts on a read-only file system. `scripts/sign-image.sh` and `scripts/verify-signed-image.sh` sign a pushed
+    image and check that the signature names this workflow, the tag, the run and the commit.
+  - *The pre-tag check knows about the image.* `scripts/pre-tag-check.py` now reads `DOCKERHUB_ENABLED`. When it is
+    `true`, the tag is refused unless a dry run of `publish-images.yml` was green on the same commit; otherwise the
+    check says the tag publishes no image.
+  - *Deployment code, in `infrastructure/terraform/appliance-azure/`.* Terraform that creates one Container Apps
+    environment with two container apps (this image, and Microsoft's Azure MCP Server 3.0.0 image, unchanged), each
+    reachable only from the other, one copy each, with health probes; two managed identities; the built-in Reader
+    role for the Azure MCP identity on the subscriptions the owner lists, and no Azure role for the appliance; and
+    the app registration the appliance signs in to the Azure MCP container with, which has no password and no
+    certificate. The appliance image must be given by its checksum; a tag such as `latest` is refused. Azure MCP
+    Server's usage telemetry stays on, as the owner decided on 2026-12-18, with a variable to turn it off. The
+    runbook is [Deploy to Azure](docs/deploy-to-azure.md). Only the owner applies it.
+  - *The Azure MCP Server image is recorded.* `infrastructure/docker/versions.env` now holds
+    `mcr.microsoft.com/azure-sdk/azure-mcp:3.0.0` and its digest, and `scripts/check-versions.sh` fails when the
+    deployment code's default differs from it. The arguments that container is started with are a copy of the list
+    in `mcp_host/contract.py`, and a test fails when the two differ.
+  - *A new check on every pull request, `terraform`.* It formats, validates and tests the deployment code against
+    stand-ins for Azure, with no sign-in. It is in the repository's list of required checks, and becomes required on
+    GitHub when the owner next applies the `main` ruleset (README, "Branch and tag protection"); until then it runs
+    but is not required.
+  - *What was not run.* Docker was not available where this was written, so the image was not built there and the
+    proofs ran against stand-ins. The workflow has never run on GitHub. Nothing was signed. The Terraform was
+    formatted, validated and tested with mocked providers only. [VALIDATION.md](VALIDATION.md) lists every check.
+  - ADR 0008 gains a short "Implementation notes" paragraph for four details of the deployment code; no decision
+    changes.
+
 - **The hosted connection: the App can call an Azure MCP Server that runs somewhere else, under a managed identity
   (`CC_AZMCP_MODE=http`). Off by default, and not yet run against real Azure.** This is the first follow-up of
   [ADR 0008](docs/adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md), the App's side only. Until now

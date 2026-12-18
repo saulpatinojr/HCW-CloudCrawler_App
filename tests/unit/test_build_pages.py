@@ -46,6 +46,7 @@ PROCEDURE_PAGES = (
     "installation",
     "configuration",
     "deployment",
+    "deploy-to-azure",
     "operations",
     "testing",
     "troubleshooting",

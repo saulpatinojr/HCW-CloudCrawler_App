@@ -792,3 +792,69 @@ Things worth knowing that the tests do not settle:
 - A local test server without sign-in (`CC_AZMCP_AUTH=none`, this computer's own address only) is reported by
   `/api/health` as `http-local-test-no-identity`, and its evidence says identity mode `none`, so it is never mistaken
   for a hosted run.
+
+## Ran for the image release and the deployment code (ADR 0008, second follow-up)
+
+Run on 2026-12-18 on a Linux session, on the branch `kb-cc-publish` brought up to date with `main` at `52f6d70`, with
+Python 3.15.3, uv 0.13.17 (the workflows install 0.13.8), Node.js 24.22.3 (CI uses 26), Terraform 1.17.3 and the providers `azurerm` 4.81.0 and `azuread` 3.10.0.
+
+> **What this section does not show.** No image was built, pushed, signed or published. The workflow
+> `publish-images.yml` has never run on GitHub. Nothing was deployed, `terraform apply` was never run, and no call to
+> Azure or to Docker Hub was made. Docker was installed in the session but its service was not running, so every
+> check of the image below is a check of the files, or of the scripts against stand-ins.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Dependency resolution | `uv sync --all-packages` | Exit 0, after the three dependency updates merged on `main` that day (GitHub Actions pins, `httpx2` 2.18.1, `uvicorn` 0.57.0). None of the moved action pins is one this change uses. |
+| Lint and format | `uv run ruff check . && uv run ruff format --check .` | `All checks passed!`; 106 files already formatted. |
+| Lockfile export | `bash scripts/check-lockfiles.sh` | `lockfile export matches uv.lock`. |
+| Image pins | `bash scripts/check-versions.sh` | Two `ok FROM python:3.15.3-slim-trixie@sha256:b70a…` lines and `ok azure_mcp_image_ref default mcr.microsoft.com/azure-sdk/azure-mcp@sha256:7928ff32…e2fa`. |
+| Release version guard | `uv run python scripts/check-release-version.py` | `release version consistent: 0.1.1`. |
+| Unit, security, acceptance | `uv run pytest -q --cov=packages --cov=src` | 3128 passed, 3 deselected (the `azmcp` contract tests); coverage 98.47 percent against the 96 percent gate. The engine (`packages/`), the application (`src/`) and the contract snapshot are unchanged by this change. |
+| Azure MCP 3.0.0 contract | `make test-contract` | 3 passed in 14.46 s (stdio and HTTP on `127.0.0.1`, `initialize` and `tools/list` only). Each test stopped the server it started. |
+| Documentation site | `uv run python scripts/build-pages.py` | `built 26 pages in _site; every internal link and fragment resolves` (one more page than before: Deploy to Azure). |
+| Workflow syntax | `actionlint` 1.7.12 (the release CI pins, sha256 checked) | Without shellcheck: no findings. With shellcheck 0.12.0 on the path: no finding in `publish-images.yml`; three `SC2337` warnings in steps that existed before this change (two in the `image` job of `ci.yml`, one in `repository-admin.yml`). They were left as they are: the `ci` run on `main` at `52f6d70` is green ([run 50262933018](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/runs/50262933018), read with the GitHub API), so the shellcheck on GitHub's runner does not report them. |
+| Workflow security | `zizmor` 1.31.1 `--offline --config .github/zizmor.yml .github/workflows .github/actions` | `No findings to report.` |
+| Shell scripts | `shellcheck` 0.12.0 on `image-proofs.sh`, `sign-image.sh`, `verify-signed-image.sh`, `check-versions.sh` | No findings. |
+| Terraform format | `terraform fmt -check -recursive infrastructure/terraform` | No output, exit 0. |
+| Terraform validate | `terraform init -backend=false -input=false -lockfile=readonly`, then `terraform validate` | `Success! The configuration is valid.` The providers came from `releases.hashicorp.com` (the registry host was not reachable from the session), checked against HashiCorp's SHA256SUMS and then against the hashes in the committed `.terraform.lock.hcl`, which is the Cloud Assessor App's lock file for the same two versions. |
+| Terraform tests | `terraform test` (mocked providers, plan only) | `Success! 15 passed, 0 failed.` No credential, no network call to Azure. |
+| Azure MCP image digest | A manifest request to `mcr.microsoft.com/v2/azure-sdk/azure-mcp/manifests/3.0.0` | The `docker-content-digest` header was `sha256:7928ff3246da45d07b241c66e4631dd409e60fe898e215c20af58b56730be2fa`, the digest ADR 0008 recorded. |
+| Mutation check of the new tests | A script applied one change at a time to the workflow, the scripts, the Terraform files, `versions.env`, `ci.yml` or `repository-admin.yml`, ran the test files that should notice, and restored the file | 39 of 39 caught. Among them: the dry run gains `id-token: write`, a login or a push; the publishing job loses `DOCKERHUB_ENABLED` or also runs on a manual run; the tag filter becomes `v*`; a login takes a stored password; the tag step moves before the scan; the scan or the verification is removed or allowed to fail; the verification accepts a branch; a proof is dropped from `image-proofs.sh`; `--read-only` leaves the Azure MCP arguments or a `--dangerously` switch joins them; the Azure MCP app becomes external; Reader becomes Contributor; the appliance is handed the Azure-reading identity; a password appears on the app registration; `image_ref` accepts a tag; a digest moves in one place only; the CI job applies. The first pass caught 38: `terraform -chdir=… apply` slipped past a test that looked for the two words side by side, and the test was corrected. |
+| Mutation check of the Terraform tests | Seven single changes to `main.tf`, `auth.tf` or `azure-mcp-args.json`, each followed by `terraform test` | 7 of 7 failed the tests: an external Azure MCP app, two replicas, Contributor, the external-appliance refusal removed, a wrong probe path, a role for people instead of applications, and arguments without `--read-only`. |
+
+### What the image release tests are, and are not
+
+`tests/unit/test_publish_images.py` reads `publish-images.yml` as text and runs the three new scripts with stand-ins
+for `docker`, `curl` and `cosign` that answer the way a good image and a failing tool do. That proves the gate and the
+order written in the file, and the scripts' own refusals. It does not prove:
+
+- **that the image builds or passes the proofs.** `scripts/image-proofs.sh` never met a real image here. Proofs 1, 2,
+  5, 6, 7 and 8 are the ones `ci.yml`'s `image` job already makes on every pull request against a real build; the
+  read-only start, the Node.js check and the cloud SDK check run for the first time in the owner's first dry run.
+- **the Docker Hub login, the push by digest, the signing and the verification.** They cannot be rehearsed: the
+  Docker Hub rule trusts version tags only, so a run on `main` cannot log in. **The first real version tag is the
+  first time those steps run at all.** If one fails, that version has no published image; the engine wheel is
+  released by `publish-core.yml` and is not affected, and the fix ships with the next version. The two signing
+  scripts are adapted from the NetworkEyes App's, which run in that repository's releases.
+- **that `docker buildx imagetools create` keeps the digest when it adds the tags.** The sibling workflows rely on it;
+  it was not observed here.
+- **the Docker pages in the README's owner steps.** They could not be opened from the session.
+
+### What the deployment code tests are, and are not
+
+`terraform test` plans against mocked providers, and `tests/unit/test_terraform_appliance.py` reads the files as
+text. Together they prove what the files say: two internal apps, one copy each, the probes, the arguments, Reader
+only, no secret, a digest only. **Not verified, and waiting for the owner's first deployment:** that Azure accepts
+the configuration; that the Azure MCP image honours arguments passed this way (ADR 0008, fact 16); that a token from
+the appliance's identity is accepted by the Azure MCP container; that the appliance reaches it at the address the
+plan builds; that neither health probe fails; that the Azure MCP container does not redirect plain HTTP (the switch
+`azure_mcp_disable_https_redirection` exists for that case and is off); which directory role is the smallest that
+can create the app registration and assign its role; and the five checks under "Validation" in ADR 0008, three of
+which need a caller inside the environment whose commands are not written yet.
+
+### Required check
+
+`terraform` is in `REQUIRED_CHECKS` of `repository-admin.yml` and in the test that pins the list. **The live
+ruleset was not changed** (a session cannot change it, and did not try): until the owner runs `protect-main` with
+apply, as the README describes, the check runs on pull requests but is not required.

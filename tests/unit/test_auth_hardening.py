@@ -130,12 +130,18 @@ def test_the_image_binds_all_interfaces_but_does_not_carry_the_opt_out():
 
 
 def test_no_workflow_or_script_sets_the_opt_out_except_the_lab_image_smoke_test():
-    """The opt-out may appear in CI only on the one `docker run` that proves the image answers health."""
+    """The opt-out may appear only on the one `docker run` that proves the image answers health: in ci.yml's `image`
+    job, and in scripts/image-proofs.sh, which makes the same proof for publish-images.yml (its dry run, and the
+    pushed digest before it is signed). In the script it is one command, bound to this computer's own address."""
     users = []
     for path in [*(ROOT / ".github").rglob("*.yml"), *(ROOT / "scripts").iterdir(), ROOT / "Makefile"]:
         if path.is_file() and OPEN in path.read_text(encoding="utf-8", errors="replace"):
             users.append(path.relative_to(ROOT).as_posix())
-    assert users == [".github/workflows/ci.yml"]
+    assert sorted(users) == [".github/workflows/ci.yml", "scripts/image-proofs.sh"]
+    script = (ROOT / "scripts" / "image-proofs.sh").read_text(encoding="utf-8")
+    code = [line for line in script.splitlines() if OPEN in line and not line.lstrip().startswith("#")]
+    assert len(code) == 1, "the opt-out is set on exactly one command of the proofs"
+    assert "docker run -d" in code[0] and '-p "127.0.0.1:${LAB_PORT}:8080"' in code[0] and f"-e {OPEN}=true" in code[0]
 
 
 # ------------------------------------------------------------------------------------------- the role setting

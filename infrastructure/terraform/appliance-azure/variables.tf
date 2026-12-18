@@ -1,0 +1,116 @@
+# Inputs. The ones without a default are the owner's to fill in (terraform.tfvars.example shows the shape). Nothing
+# here names a real tenant, subscription, region or address.
+
+variable "image_ref" {
+  type        = string
+  description = "The appliance image by digest: docker.io/hybridcloudworks/img-cc-appliance-app@sha256:<digest>, as printed by the publish-images run for the release. No default, and a tag is refused, so a plan can never deploy a floating tag."
+  validation {
+    condition     = can(regex("^docker\\.io/hybridcloudworks/img-cc-appliance-app@sha256:[0-9a-f]{64}$", var.image_ref))
+    error_message = "image_ref must be docker.io/hybridcloudworks/img-cc-appliance-app@sha256:<64 lowercase hex>. A tag (for example :latest or :v0.1.2) is not accepted."
+  }
+}
+
+# Keep the default on one line: scripts/check-versions.sh reads it and compares it with
+# infrastructure/docker/versions.env (AZURE_MCP_IMAGE and AZURE_MCP_IMAGE_DIGEST). Change the two together.
+variable "azure_mcp_image_ref" {
+  type        = string
+  description = "Microsoft's Azure MCP Server 3.0.0 image by digest (ADR 0001, ADR 0008 decision 1.2). The default is the pin recorded in infrastructure/docker/versions.env; leave it unless that pin moves in a reviewed change."
+  default     = "mcr.microsoft.com/azure-sdk/azure-mcp@sha256:7928ff3246da45d07b241c66e4631dd409e60fe898e215c20af58b56730be2fa"
+  validation {
+    condition     = can(regex("^mcr\\.microsoft\\.com/azure-sdk/azure-mcp@sha256:[0-9a-f]{64}$", var.azure_mcp_image_ref))
+    error_message = "azure_mcp_image_ref must be mcr.microsoft.com/azure-sdk/azure-mcp@sha256:<64 lowercase hex>."
+  }
+}
+
+variable "tenant_id" {
+  type        = string
+  description = "The Microsoft Entra directory (tenant) id. The Azure MCP server's app registration is created in it, and both apps accept tokens from it only."
+  validation {
+    condition     = can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.tenant_id))
+    error_message = "tenant_id must be a GUID."
+  }
+}
+
+variable "reader_scopes" {
+  type        = list(string)
+  description = "The subscriptions (or resource groups) the Azure MCP identity may read, each with the built-in Reader role: /subscriptions/<guid> or /subscriptions/<guid>/resourceGroups/<name>. Nothing else is granted."
+  validation {
+    condition     = length(var.reader_scopes) > 0 && alltrue([for s in var.reader_scopes : can(regex("^/subscriptions/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(/resourceGroups/[^/]+)?$", s))])
+    error_message = "reader_scopes must hold at least one /subscriptions/<guid> or /subscriptions/<guid>/resourceGroups/<name> entry."
+  }
+  validation {
+    condition     = length(distinct([for s in var.reader_scopes : lower(s)])) == length(var.reader_scopes)
+    error_message = "reader_scopes must not repeat a scope (Azure compares them without regard to letter case)."
+  }
+}
+
+variable "appliance_auth_audience" {
+  type        = string
+  description = "The audience of the appliance's OWN sign-in (CC_ENTRA_AUDIENCE, ADR 0004): the Application ID URI of the appliance's API registration, optionally followed by a space and its client id. That registration is made by the owner (README, \"Signing in with Microsoft Entra\"); it is not the Azure MCP registration this folder creates."
+  validation {
+    condition     = can(regex("^[^\\s,]+( [^\\s,]+)?$", var.appliance_auth_audience))
+    error_message = "appliance_auth_audience must be one or two values separated by one space, for example \"api://00000000-0000-0000-0000-000000000003\"."
+  }
+}
+
+variable "location" {
+  type        = string
+  description = "The Azure region for every resource, for example the region the owner's other resources use. No default."
+  validation {
+    condition     = can(regex("^[a-z0-9]{3,40}$", var.location))
+    error_message = "location must be an Azure region name in lower case with no spaces, such as the short form shown by `az account list-locations`."
+  }
+}
+
+variable "location_short" {
+  type        = string
+  description = "A short code for the region, used in resource names (for example the three letters the owner's naming convention uses for that region). No default."
+  validation {
+    condition     = can(regex("^[a-z0-9]{2,6}$", var.location_short))
+    error_message = "location_short must be 2 to 6 lower-case letters or digits."
+  }
+}
+
+variable "environment" {
+  type        = string
+  description = "The environment word used in resource names and tags."
+  default     = "prod"
+  validation {
+    condition     = can(regex("^[a-z0-9]{2,8}$", var.environment))
+    error_message = "environment must be 2 to 8 lower-case letters or digits."
+  }
+}
+
+variable "entra_authority_host" {
+  type        = string
+  description = "The Microsoft sign-in host name only, no scheme, path or port. Sovereign clouds use their own host."
+  default     = "login.microsoftonline.com"
+  validation {
+    condition     = can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", var.entra_authority_host))
+    error_message = "entra_authority_host must be a lower-case host name only (no scheme, path or port)."
+  }
+}
+
+variable "azure_mcp_telemetry_enabled" {
+  type        = bool
+  description = "Azure MCP Server sends usage telemetry to Microsoft by default. true (the default, the owner's decision of 2026-12-18) leaves that as it is; false sets AZURE_MCP_COLLECT_TELEMETRY=false on the Azure MCP container, which turns all of its telemetry off."
+  default     = true
+}
+
+variable "azure_mcp_disable_https_redirection" {
+  type        = bool
+  description = "Leave false. Azure MCP Server redirects plain HTTP to HTTPS when it knows an HTTPS port; behind Container Apps it listens on plain HTTP only (the platform ends TLS in front of it), so no redirect is expected. If the first deployment shows the Azure MCP app answering 307 redirects to its own callers or probes, true sets AZURE_MCP_DANGEROUSLY_DISABLE_HTTPS_REDIRECTION=true, the setting Microsoft's own Container Apps sample uses for the same reason. Record that change as an amendment to ADR 0008."
+  default     = false
+}
+
+variable "appliance_external_enabled" {
+  type        = bool
+  description = "Whether the appliance is reachable from outside its Container Apps environment. Leave false: the plan refuses true until a later decision record covers the appliance's callers (ADR 0008, decision 1.5). The Azure MCP app has no such switch; it is always internal."
+  default     = false
+}
+
+variable "tags" {
+  type        = map(string)
+  description = "Extra tags for every resource that takes tags."
+  default     = {}
+}

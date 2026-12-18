@@ -24,6 +24,7 @@ EXPECTED = {
     "image-scan.yml",
     "pages.yml",
     "publish-core.yml",
+    "publish-images.yml",
     "rehearse-self-merging-pr.yml",
     "repository-admin.yml",
     "security.yml",
@@ -167,6 +168,8 @@ def test_nothing_is_published_without_a_tag():
     assert "gh release create" not in text(RELEASE_FILE), "creating a release belongs to scripts/release-publish.py"
     assert "vars.PYPI_ENABLED == 'true'" in job_head("pypi")
     assert not (WORKFLOWS / "release.yml").exists(), "a second workflow would race this one for the same tag"
+    # publish-images.yml starts on the same tag but never touches the GitHub Release, the release files or the
+    # repository; tests/unit/test_publish_images.py holds it to that.
 
 
 def test_a_dry_run_is_only_allowed_on_main_and_fails_at_once_elsewhere():

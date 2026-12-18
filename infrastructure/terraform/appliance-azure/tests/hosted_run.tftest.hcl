@@ -1,0 +1,314 @@
+# The hosted run's guards and plumbing (ADR 0008, decisions 1, 2 and 6). Plan-only, with mock providers: no
+# credential, no network, no directory and no subscription is touched, so `terraform test` is safe to run anywhere
+# (CI runs it without any sign-in). `override_during = plan` gives the mocked resources their placeholder ids while
+# planning, so the settings built from them can be compared (it needs Terraform 1.11 or later). What these runs prove is what the configuration says at plan time. They do not
+# prove how Azure, Entra or either container behaves; the owner's first deployment does (docs/deploy-to-azure.md).
+
+mock_provider "azurerm" {
+  mock_resource "azurerm_user_assigned_identity" {
+    override_during = plan
+    # Both identities get these same placeholders; the tests below only need them to be known and well formed.
+    defaults = {
+      id           = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/hcw-sample-rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/hcw-sample-id"
+      client_id    = "00000000-0000-0000-0000-000000000011"
+      principal_id = "00000000-0000-0000-0000-000000000012"
+    }
+  }
+  mock_resource "azurerm_container_app_environment" {
+    override_during = plan
+    defaults = {
+      id             = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/hcw-sample-rg/providers/Microsoft.App/managedEnvironments/hcw-sample-env"
+      default_domain = "hcw-sample-env.example.test"
+    }
+  }
+}
+
+mock_provider "azuread" {
+  mock_resource "azuread_application" {
+    override_during = plan
+    defaults = {
+      id        = "/applications/00000000-0000-0000-0000-000000000014"
+      client_id = "00000000-0000-0000-0000-000000000004"
+    }
+  }
+}
+
+variables {
+  image_ref               = "docker.io/hybridcloudworks/img-cc-appliance-app@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  tenant_id               = "00000000-0000-0000-0000-000000000002"
+  reader_scopes           = ["/subscriptions/00000000-0000-0000-0000-000000000001"]
+  appliance_auth_audience = "api://00000000-0000-0000-0000-000000000003"
+  location                = "samplecentral"
+  location_short          = "smp"
+}
+
+# The shape of the deployment: two apps, both internal, one copy each, by digest.
+run "two_internal_apps_one_replica_each" {
+  command = plan
+  assert {
+    condition     = azurerm_container_app.appliance.ingress[0].external_enabled == false
+    error_message = "the appliance must have internal ingress"
+  }
+  assert {
+    condition     = azurerm_container_app.azure_mcp.ingress[0].external_enabled == false
+    error_message = "the Azure MCP app must have internal ingress"
+  }
+  assert {
+    condition     = azurerm_container_app.appliance.ingress[0].allow_insecure_connections == false && azurerm_container_app.azure_mcp.ingress[0].allow_insecure_connections == false
+    error_message = "plain HTTP from callers must not be accepted"
+  }
+  assert {
+    condition     = azurerm_container_app.appliance.ingress[0].target_port == 8080 && azurerm_container_app.azure_mcp.ingress[0].target_port == 8080
+    error_message = "both containers listen on 8080"
+  }
+  assert {
+    condition     = azurerm_container_app.appliance.template[0].min_replicas == 1 && azurerm_container_app.appliance.template[0].max_replicas == 1
+    error_message = "the appliance runs exactly one copy (the ledger is in memory)"
+  }
+  assert {
+    condition     = azurerm_container_app.azure_mcp.template[0].min_replicas == 1 && azurerm_container_app.azure_mcp.template[0].max_replicas == 1
+    error_message = "the Azure MCP app runs exactly one copy, always on"
+  }
+  assert {
+    condition     = azurerm_container_app.appliance.template[0].container[0].image == var.image_ref
+    error_message = "the appliance runs image_ref"
+  }
+  assert {
+    condition     = azurerm_container_app.azure_mcp.template[0].container[0].image == "mcr.microsoft.com/azure-sdk/azure-mcp@sha256:7928ff3246da45d07b241c66e4631dd409e60fe898e215c20af58b56730be2fa"
+    error_message = "the Azure MCP app runs the pinned 3.0.0 digest by default"
+  }
+}
+
+# Health probes: Container Apps ignores the Dockerfile's HEALTHCHECK.
+run "health_probes" {
+  command = plan
+  assert {
+    condition = alltrue([
+      azurerm_container_app.appliance.template[0].container[0].startup_probe[0].path == "/api/health",
+      azurerm_container_app.appliance.template[0].container[0].liveness_probe[0].path == "/api/health",
+      azurerm_container_app.appliance.template[0].container[0].readiness_probe[0].path == "/api/health",
+      azurerm_container_app.appliance.template[0].container[0].liveness_probe[0].port == 8080,
+    ])
+    error_message = "the appliance is probed on GET /api/health, port 8080"
+  }
+  assert {
+    condition = alltrue([
+      azurerm_container_app.azure_mcp.template[0].container[0].startup_probe[0].path == "/health",
+      azurerm_container_app.azure_mcp.template[0].container[0].liveness_probe[0].path == "/health",
+      azurerm_container_app.azure_mcp.template[0].container[0].readiness_probe[0].path == "/health",
+      azurerm_container_app.azure_mcp.template[0].container[0].liveness_probe[0].port == 8080,
+    ])
+    error_message = "the Azure MCP app is probed on GET /health, port 8080"
+  }
+}
+
+# The Azure MCP container: the image's own start command, the flags as arguments, never a --dangerously switch.
+run "azure_mcp_arguments" {
+  command = plan
+  assert {
+    condition     = azurerm_container_app.azure_mcp.template[0].container[0].args == tolist(jsondecode(file("azure-mcp-args.json")))
+    error_message = "the container arguments are azure-mcp-args.json, in order"
+  }
+  assert {
+    condition     = azurerm_container_app.azure_mcp.template[0].container[0].command == null
+    error_message = "the command stays empty: the image's own start command is kept (ADR 0008, decision 1.3)"
+  }
+  assert {
+    condition     = slice(output.azure_mcp_args, 0, 4) == ["--transport", "http", "--outgoing-auth-strategy", "UseHostingEnvironmentIdentity"]
+    error_message = "HTTP transport and the hosting environment's identity come first"
+  }
+  assert {
+    condition     = contains(output.azure_mcp_args, "--read-only")
+    error_message = "the server must run read-only"
+  }
+  assert {
+    condition     = length([for a in output.azure_mcp_args : a if startswith(a, "--dangerously")]) == 0
+    error_message = "no --dangerously switch"
+  }
+}
+
+# Identity: Reader for the Azure MCP identity on the listed scopes only; nothing for the appliance.
+run "reader_only_and_only_for_azure_mcp" {
+  command = plan
+  variables {
+    reader_scopes = [
+      "/subscriptions/00000000-0000-0000-0000-000000000001",
+      "/subscriptions/00000000-0000-0000-0000-000000000006/resourceGroups/hcw-sample-rg",
+    ]
+  }
+  assert {
+    condition     = length(azurerm_role_assignment.reader) == 2
+    error_message = "one Reader assignment per scope"
+  }
+  assert {
+    condition     = alltrue([for a in azurerm_role_assignment.reader : a.role_definition_name == "Reader" && a.principal_type == "ServicePrincipal"])
+    error_message = "the only Azure role is Reader"
+  }
+  assert {
+    condition     = toset(keys(azurerm_role_assignment.reader)) == toset(["/subscriptions/00000000-0000-0000-0000-000000000001", "/subscriptions/00000000-0000-0000-0000-000000000006/resourcegroups/hcw-sample-rg"])
+    error_message = "the scopes are the listed ones, lower-cased"
+  }
+}
+
+# The settings each container receives: exactly these names, identifiers only.
+run "container_settings" {
+  command = plan
+  assert {
+    condition = toset(keys(output.appliance_settings)) == toset([
+      "PORT", "CC_AUTH_MODE", "CC_ENTRA_TENANT_ID", "CC_ENTRA_AUDIENCE", "CC_ALLOWED_HOSTS",
+      "CC_AZMCP_MODE", "CC_AZMCP_URL", "CC_AZMCP_AUTH", "CC_AZMCP_AUDIENCE", "CC_AZMCP_IDENTITY_CLIENT_ID",
+    ])
+    error_message = "the appliance receives the hosted-connection settings of ADR 0008 (decision 3.2), its own sign-in and its port, and nothing else"
+  }
+  # CC_AZMCP_URL is the Azure MCP app's own address, which Azure decides at apply time, so a plan cannot compare it.
+  assert {
+    condition = alltrue([
+      output.appliance_settings.PORT == "8080",
+      output.appliance_settings.CC_AUTH_MODE == "entra",
+      output.appliance_settings.CC_ENTRA_TENANT_ID == "00000000-0000-0000-0000-000000000002",
+      output.appliance_settings.CC_ENTRA_AUDIENCE == "api://00000000-0000-0000-0000-000000000003",
+      output.appliance_settings.CC_ALLOWED_HOSTS == "ca-cc-appliance-prod-smp-01.internal.hcw-sample-env.example.test",
+      output.appliance_settings.CC_AZMCP_MODE == "http",
+      output.appliance_settings.CC_AZMCP_AUTH == "managed-identity",
+      output.appliance_settings.CC_AZMCP_AUDIENCE == "api://00000000-0000-0000-0000-000000000004",
+      output.appliance_settings.CC_AZMCP_IDENTITY_CLIENT_ID == "00000000-0000-0000-0000-000000000011",
+    ])
+    error_message = "each setting carries the value config.py expects"
+  }
+  assert {
+    condition     = length([for k in keys(output.appliance_settings) : k if startswith(k, "AZURE_")]) == 0
+    error_message = "the appliance is given no AZURE_* variable (ADR 0008, decision 2.5)"
+  }
+  assert {
+    condition = output.azure_mcp_settings == {
+      ASPNETCORE_URLS         = "http://+:8080"
+      AZURE_CLIENT_ID         = "00000000-0000-0000-0000-000000000011"
+      AZURE_TOKEN_CREDENTIALS = "managedidentitycredential"
+      AzureAd__Instance       = "https://login.microsoftonline.com/"
+      AzureAd__TenantId       = "00000000-0000-0000-0000-000000000002"
+      AzureAd__ClientId       = "00000000-0000-0000-0000-000000000004"
+    }
+    error_message = "the Azure MCP container receives its identity and the three AzureAd settings, and with telemetry on nothing about telemetry"
+  }
+  assert {
+    condition     = startswith(output.azure_mcp_telemetry, "on")
+    error_message = "telemetry is on by default (owner decision 2026-12-18)"
+  }
+}
+
+run "telemetry_can_be_turned_off" {
+  command = plan
+  variables {
+    azure_mcp_telemetry_enabled = false
+  }
+  assert {
+    condition     = output.azure_mcp_settings.AZURE_MCP_COLLECT_TELEMETRY == "false"
+    error_message = "azure_mcp_telemetry_enabled = false sets AZURE_MCP_COLLECT_TELEMETRY=false"
+  }
+  assert {
+    condition     = startswith(output.azure_mcp_telemetry, "off")
+    error_message = "the output says telemetry is off"
+  }
+}
+
+run "https_redirection_setting_is_off_unless_asked_for" {
+  command = plan
+  variables {
+    azure_mcp_disable_https_redirection = true
+  }
+  assert {
+    condition     = output.azure_mcp_settings.AZURE_MCP_DANGEROUSLY_DISABLE_HTTPS_REDIRECTION == "true"
+    error_message = "the fallback setting is passed only when asked for"
+  }
+}
+
+# The app registration: one application role, the appliance's identity is its only assignee, no credential.
+run "app_registration_and_role_assignment" {
+  command = plan
+  assert {
+    condition     = one(azuread_application.azure_mcp.app_role[*].value) == "Mcp.Tools.ReadWrite.All"
+    error_message = "the registration defines the application role Azure MCP Server 3.0.0 checks"
+  }
+  assert {
+    condition     = one(azuread_application.azure_mcp.app_role[*].allowed_member_types) == toset(["Application"])
+    error_message = "the role is for applications (a managed identity), not for people"
+  }
+  assert {
+    condition     = azuread_application.azure_mcp.sign_in_audience == "AzureADMyOrg"
+    error_message = "one directory only"
+  }
+  assert {
+    condition     = azuread_service_principal.azure_mcp.app_role_assignment_required == true
+    error_message = "only an assigned identity can obtain a token for the Azure MCP app"
+  }
+  assert {
+    condition     = azuread_app_role_assignment.appliance.app_role_id == one(azuread_application.azure_mcp.app_role[*].id)
+    error_message = "the appliance's identity is assigned that role"
+  }
+  assert {
+    condition     = azuread_app_role_assignment.appliance.principal_object_id == "00000000-0000-0000-0000-000000000012"
+    error_message = "the assignee is the appliance's managed identity"
+  }
+  assert {
+    condition     = output.azure_mcp_audience == "api://00000000-0000-0000-0000-000000000004"
+    error_message = "the audience is api:// and the registration's client id"
+  }
+}
+
+# image_ref: a digest only.
+run "a_tag_is_refused" {
+  command = plan
+  variables {
+    image_ref = "docker.io/hybridcloudworks/img-cc-appliance-app:latest"
+  }
+  expect_failures = [var.image_ref]
+}
+
+run "a_version_tag_is_refused" {
+  command = plan
+  variables {
+    image_ref = "docker.io/hybridcloudworks/img-cc-appliance-app:v0.1.2"
+  }
+  expect_failures = [var.image_ref]
+}
+
+run "another_repository_is_refused" {
+  command = plan
+  variables {
+    image_ref = "docker.io/hcw-sample/other@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  }
+  expect_failures = [var.image_ref]
+}
+
+run "an_azure_mcp_tag_is_refused" {
+  command = plan
+  variables {
+    azure_mcp_image_ref = "mcr.microsoft.com/azure-sdk/azure-mcp:3.0.0"
+  }
+  expect_failures = [var.azure_mcp_image_ref]
+}
+
+run "no_reader_scope_is_refused" {
+  command = plan
+  variables {
+    reader_scopes = []
+  }
+  expect_failures = [var.reader_scopes]
+}
+
+run "a_scope_that_is_not_a_subscription_or_resource_group_is_refused" {
+  command = plan
+  variables {
+    reader_scopes = ["/providers/Microsoft.Management/managementGroups/hcw-sample-mg"]
+  }
+  expect_failures = [var.reader_scopes]
+}
+
+# The appliance stays internal until a later decision record says otherwise (ADR 0008, decision 1.5).
+run "an_external_appliance_is_refused" {
+  command = plan
+  variables {
+    appliance_external_enabled = true
+  }
+  expect_failures = [azurerm_container_app.appliance]
+}

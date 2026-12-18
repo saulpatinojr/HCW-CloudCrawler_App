@@ -27,12 +27,16 @@ answers `403` to a valid token that lacks the role. Both came with
   rotation ([Known limitations](known-limitations.md)).
 - **Fine-grained access.** The role check is one gate for the whole service, and there is no list of allowed client
   applications ([Known limitations](known-limitations.md)).
-- **A published image and a managed deployment.** You build the image yourself. There is no Azure Container Apps
-  deployment, Bicep or Terraform ([`infrastructure/README.md`](../infrastructure/README.md) lists the plan).
-- **A hosted Azure connection you can deploy.** The code that lets a server copy call a hosted Azure MCP Server under
-  a managed identity exists (`CC_AZMCP_MODE=http`, [Configuration](configuration.md)), but it has never been run
-  against real Azure, and the second container and the identities it needs are not deployed by anything here yet. Until
-  they are, a server copy can only hold evidence handed to it.
+- **A published image.** The workflow that publishes one exists and is switched off; no image has been published
+  yet, so for now you still build the image yourself. The owner's steps to switch it on are in the
+  [repository README](../README.md#releasing-the-image).
+- **A deployment that has been run.** The code that deploys the program to Azure Container Apps exists
+  (Terraform, in `infrastructure/terraform/appliance-azure/`), and [Deploy to Azure](deploy-to-azure.md) is its
+  runbook. It has been checked and tested with stand-ins for Azure only. **It has never been applied**, so nothing
+  in it is proven against real Azure.
+- **A hosted Azure connection that has met Azure.** The code that lets a server copy call a hosted Azure MCP Server
+  under a managed identity exists (`CC_AZMCP_MODE=http`, [Configuration](configuration.md)), and the deployment code
+  above creates the second container and the identities it needs. None of it has been run against real Azure.
 - **A saved ledger, or more than one copy.** The ledger lives in the program's memory. Run exactly one copy, and expect a
   restart to empty it.
 

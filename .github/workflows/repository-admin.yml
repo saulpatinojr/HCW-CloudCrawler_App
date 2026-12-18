@@ -63,7 +63,7 @@ jobs:
           # Must equal the required checks of the live "Protect main" ruleset, and every name must be a job name in
           # ci.yml or security.yml. tests/unit/test_repository_admin_required_checks.py pins both.
           # Change the live ruleset and this list together.
-          REQUIRED_CHECKS: '["lint","test","contract","pip-audit","secret-scan","image"]'
+          REQUIRED_CHECKS: '["lint","test","contract","pip-audit","secret-scan","image","terraform"]'
           KEEP_REGEX: '^(main|master|develop|gh-pages|release/.*)$'
         run: |
           set -euo pipefail

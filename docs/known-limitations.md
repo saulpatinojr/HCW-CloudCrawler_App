@@ -13,8 +13,14 @@ check that was run and every check that was not.
   identity, not as the person who asked. Passing a signed-in person's token through Azure MCP Server, so that Azure
   applies that person's own permissions, is not implemented; `/api/health` never reports `obo`
   ([decision record 0008](adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md), decision 2.7).
-- **Somewhere hosted to run it.** The hosted connection below exists in the code, but the published container image
-  and the deployment code (the two container apps, their identities and the role assignments) are not built yet.
+- **Somewhere hosted to run it.** The hosted connection below exists in the code, and so do the workflow that
+  publishes the container image and the deployment code (the two container apps, their identities and the role
+  assignments). **No image has been published and nothing has been deployed**, so there is still nowhere hosted
+  to run it ([Deploy to Azure](deploy-to-azure.md)).
+- **A read-only file system in Azure.** The image is proved to start on a read-only file system, but the deployment
+  code cannot ask Azure Container Apps for one: the Terraform provider it uses has no setting for it.
+- **The appliance reachable from outside.** The deployment code refuses to plan an appliance that anything outside
+  its own environment can call. Who may call it from outside, and how they sign in, is a later decision.
 - **A private certificate authority for the hosted connection.** In the `http` mode the program ignores every proxy
   and certificate setting in its environment (`HTTPS_PROXY`, `SSL_CERT_FILE` and the like), so that its token can never
   be handed to a proxy. The price is that it trusts only the public certificate authorities it ships with: an Azure MCP
@@ -25,8 +31,7 @@ check that was run and every check that was not.
 - **A saved ledger.** The ledger lives in memory and is lost when the program stops. It is not separated by tenant,
   user or session, so a second tenant must not share one appliance.
 - **The cost-ceiling detector** and the `cost_estimate_attach` tool.
-- **Live collectors** beyond the standard collection sequence, the operator pane (a screen) and Container Apps
-  deployment.
+- **Live collectors** beyond the standard collection sequence and the operator pane (a screen).
 - **A user interface.** There is none; see the [Home](../README.md) page.
 
 ## Known rough edges
@@ -49,6 +54,15 @@ check that was run and every check that was not.
   deployment is where these are proven
   ([decision record 0008](adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md), "Validation";
   [Configuration](configuration.md), "Connect to a hosted Azure MCP Server").
+- **The image release has never run.** `publish-images.yml` is checked as text, and its scripts are run against
+  stand-ins. The image was not built where the workflow was written, and the Docker Hub login, the push by digest,
+  the signing and the verification of the signature have never run anywhere. They run for the first time on the
+  first real version tag, because the Docker Hub rule trusts version tags only. If one fails there, that version
+  has no published image; the engine wheel is released by another workflow and is not affected.
+- **The deployment code has never been applied.** It passes Terraform's own checks and fifteen plan-only tests
+  against stand-ins. **Not verified:** that Azure accepts it, that the Azure MCP container honours its arguments,
+  that a token from the appliance's identity is accepted, that the health checks pass, and that the Azure MCP
+  container does not redirect its callers to HTTPS (a switch for that case exists and is off).
 - **Microsoft Entra sign-in has run against one real tenant, once.** On 2026-10-26 the README's sandbox runbook
   ("Checking sign-in against a real tenant") was run in the owner's demo tenant. All seven calls answered as written, the
   start-up refusal and the role check worked, and a real version 2.0 token carried the expected `iss`, `aud`, `scp` and

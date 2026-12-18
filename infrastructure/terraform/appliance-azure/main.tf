@@ -1,0 +1,289 @@
+# Cloud Crawler appliance on Azure (ADR 0008, decisions 1, 2 and 6): one Container Apps environment that holds two
+# container apps and nothing else.
+#   ca-cc-appliance-*  this repository's image, by digest. Its identity (id-cc-appliance-*) has NO Azure role. Its one
+#                      permission is the application role on the Azure MCP server's app registration (auth.tf).
+#   ca-cc-azmcp-*      Microsoft's Azure MCP Server 3.0.0 image, by digest, unchanged. Its identity (id-cc-azmcp-*) has
+#                      the built-in Reader role on each scope in reader_scopes, and nothing else.
+# Both apps have internal ingress only (reachable from other apps in this environment, not from outside it), one
+# replica each, and health probes. No virtual network, no database, no registry credential (both images are public).
+#
+# No secret is created, read or stored: no password or certificate on the app registration, no `secret` block on
+# either app, no sensitive output. The state holds identifiers only (client ids, object ids, resource ids).
+#
+# Validated and tested in CI with mocked providers (no sign-in). `terraform apply` is the owner's step after reading
+# the plan (docs/deploy-to-azure.md); no agent session runs it. Pattern: the Cloud Assessor App's appliance-azure root.
+terraform {
+  # 1.11 for the tests: tests/hosted_run.tftest.hcl uses `override_during = plan`.
+  required_version = ">= 1.11.0"
+  required_providers {
+    azurerm = { source = "hashicorp/azurerm", version = "~> 4.0" }
+    azuread = { source = "hashicorp/azuread", version = "~> 3.0" }
+  }
+}
+
+# The subscription the resources are created in comes from the environment variable ARM_SUBSCRIPTION_ID (the runbook
+# sets it), so no subscription id is written in a file.
+provider "azurerm" {
+  features {}
+}
+
+# The directory the app registration is created in. Naming it here makes a plan against the wrong directory fail
+# instead of creating the registration somewhere unexpected.
+provider "azuread" {
+  tenant_id = var.tenant_id
+}
+
+locals {
+  suffix = "${var.environment}-${var.location_short}"
+  tags   = merge({ application = "cloud-crawler", component = "appliance", environment = var.environment }, var.tags)
+
+  # Normalised once: Azure compares scopes without regard to letter case, and toset() does not.
+  reader_scopes = toset([for s in var.reader_scopes : lower(s)])
+
+  # What follows `server start` in the Azure MCP container. The list is written once, in
+  # src/cloud_crawler_appliance/mcp_host/contract.py (http_server_args); azure-mcp-args.json is its copy for
+  # Terraform, and tests/unit/test_terraform_appliance.py fails when the two differ.
+  azure_mcp_args = jsondecode(file("${path.module}/azure-mcp-args.json"))
+
+  appliance_app_name = "ca-cc-appliance-${local.suffix}-01"
+  azure_mcp_app_name = "ca-cc-azmcp-${local.suffix}-01"
+
+  # An app with internal ingress is named <app>.internal.<the environment's domain>. Worked out here because an app
+  # cannot read its own address while it is being created.
+  appliance_internal_fqdn = "${local.appliance_app_name}.internal.${azurerm_container_app_environment.app.default_domain}"
+
+  # The settings of the hosted connection (ADR 0008, decision 3.2), exactly the names config.py reads. None is a
+  # secret. The appliance is given no AZURE_* variable at all (decision 2.5).
+  appliance_env = {
+    PORT                        = "8080"
+    CC_AUTH_MODE                = "entra"
+    CC_ENTRA_TENANT_ID          = var.tenant_id
+    CC_ENTRA_AUDIENCE           = var.appliance_auth_audience
+    CC_ALLOWED_HOSTS            = local.appliance_internal_fqdn
+    CC_AZMCP_MODE               = "http"
+    CC_AZMCP_URL                = "https://${azurerm_container_app.azure_mcp.ingress[0].fqdn}/"
+    CC_AZMCP_AUTH               = "managed-identity"
+    CC_AZMCP_AUDIENCE           = local.azure_mcp_audience
+    CC_AZMCP_IDENTITY_CLIENT_ID = azurerm_user_assigned_identity.appliance.client_id
+  }
+
+  # What the Azure MCP container is told. Identifiers and switches only.
+  azure_mcp_env = merge(
+    {
+      ASPNETCORE_URLS         = "http://+:8080"
+      AZURE_CLIENT_ID         = azurerm_user_assigned_identity.azure_mcp.client_id
+      AZURE_TOKEN_CREDENTIALS = "managedidentitycredential"
+      AzureAd__Instance       = "https://${var.entra_authority_host}/"
+      AzureAd__TenantId       = var.tenant_id
+      AzureAd__ClientId       = azuread_application.azure_mcp.client_id
+    },
+    # Telemetry to Microsoft stays on unless the owner turns it off (ADR 0008, owner decision 2026-12-18). The variable
+    # is only set to say "off"; left unset, the server's own default applies.
+    var.azure_mcp_telemetry_enabled ? {} : { AZURE_MCP_COLLECT_TELEMETRY = "false" },
+    # Off by default. See the variable's description before turning it on.
+    var.azure_mcp_disable_https_redirection ? { AZURE_MCP_DANGEROUSLY_DISABLE_HTTPS_REDIRECTION = "true" } : {},
+  )
+}
+
+resource "azurerm_resource_group" "app" {
+  name     = "rg-cc-appliance-${local.suffix}-01"
+  location = var.location
+  tags     = local.tags
+}
+
+resource "azurerm_log_analytics_workspace" "app" {
+  name                = "log-cc-appliance-${local.suffix}-01"
+  location            = var.location
+  resource_group_name = azurerm_resource_group.app.name
+  sku                 = "PerGB2018"
+  retention_in_days   = 30
+  tags                = local.tags
+}
+
+# Consumption environment: no virtual network and no workload profile. It holds the two apps below and nothing else,
+# which is what makes "internal ingress" mean "only the other app can call this one".
+resource "azurerm_container_app_environment" "app" {
+  name                       = "cae-cc-appliance-${local.suffix}-01"
+  location                   = var.location
+  resource_group_name        = azurerm_resource_group.app.name
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.app.id
+  tags                       = local.tags
+}
+
+# The identity that reads Azure. Attached to the Azure MCP app only.
+resource "azurerm_user_assigned_identity" "azure_mcp" {
+  name                = "id-cc-azmcp-${local.suffix}-01"
+  location            = var.location
+  resource_group_name = azurerm_resource_group.app.name
+  tags                = local.tags
+}
+
+# The appliance's own identity. Attached to the appliance app only. It gets NO Azure role anywhere in this folder.
+resource "azurerm_user_assigned_identity" "appliance" {
+  name                = "id-cc-appliance-${local.suffix}-01"
+  location            = var.location
+  resource_group_name = azurerm_resource_group.app.name
+  tags                = local.tags
+}
+
+# Reader on each listed scope, for the Azure MCP identity only: read the configuration of resources, nothing else
+# (no write, no data, no secrets, no cost data). The only Azure role assignment in this folder.
+resource "azurerm_role_assignment" "reader" {
+  for_each             = local.reader_scopes
+  scope                = each.value
+  role_definition_name = "Reader"
+  principal_id         = azurerm_user_assigned_identity.azure_mcp.principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+# Microsoft's Azure MCP Server 3.0.0, unchanged. The image's own start command is kept (`command` is not set) and the
+# flags arrive as arguments, the way Microsoft's sample does (ADR 0008, decision 1.3).
+resource "azurerm_container_app" "azure_mcp" {
+  name                         = local.azure_mcp_app_name
+  container_app_environment_id = azurerm_container_app_environment.app.id
+  resource_group_name          = azurerm_resource_group.app.name
+  revision_mode                = "Single"
+  tags                         = local.tags
+
+  lifecycle {
+    precondition {
+      condition     = length([for a in local.azure_mcp_args : a if startswith(a, "--dangerously")]) == 0
+      error_message = "azure-mcp-args.json holds a --dangerously switch. A hosted Azure MCP Server is never started with one (ADR 0008, decision 1.4)."
+    }
+  }
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.azure_mcp.id]
+  }
+
+  # Internal: only the appliance, the other app in this environment, can reach it. The platform ends TLS; the
+  # container listens on plain HTTP 8080 behind it, and plain HTTP from callers is not accepted.
+  ingress {
+    external_enabled           = false
+    allow_insecure_connections = false
+    target_port                = 8080
+    transport                  = "http"
+    traffic_weight {
+      latest_revision = true
+      percentage      = 100
+    }
+  }
+
+  template {
+    # One copy, always on: scaled to zero, the first call of a run would meet a server that is still starting.
+    min_replicas = 1
+    max_replicas = 1
+
+    container {
+      name   = "azure-mcp"
+      image  = var.azure_mcp_image_ref
+      args   = local.azure_mcp_args
+      cpu    = 0.5
+      memory = "1Gi"
+
+      # GET /health answers 200 without a token while incoming sign-in is on (ADR 0008, fact 6).
+      startup_probe {
+        transport               = "HTTP"
+        path                    = "/health"
+        port                    = 8080
+        interval_seconds        = 5
+        failure_count_threshold = 24
+      }
+      liveness_probe {
+        transport        = "HTTP"
+        path             = "/health"
+        port             = 8080
+        interval_seconds = 30
+      }
+      readiness_probe {
+        transport = "HTTP"
+        path      = "/health"
+        port      = 8080
+      }
+
+      dynamic "env" {
+        for_each = local.azure_mcp_env
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+    }
+  }
+}
+
+# This repository's image, by digest.
+resource "azurerm_container_app" "appliance" {
+  name                         = local.appliance_app_name
+  container_app_environment_id = azurerm_container_app_environment.app.id
+  resource_group_name          = azurerm_resource_group.app.name
+  revision_mode                = "Single"
+  tags                         = local.tags
+
+  lifecycle {
+    # Publishing the appliance outside its environment is a later decision with its own record (ADR 0008, decision
+    # 1.5). Until that record exists the plan refuses it, whatever else is set.
+    precondition {
+      condition     = !var.appliance_external_enabled
+      error_message = "Refusing to plan an appliance that is reachable from outside its environment. ADR 0008 (decision 1.5) keeps the appliance internal until a later decision record covers its callers and its sign-in. Leave appliance_external_enabled = false."
+    }
+  }
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.appliance.id]
+  }
+
+  ingress {
+    external_enabled           = var.appliance_external_enabled
+    allow_insecure_connections = false
+    target_port                = 8080
+    transport                  = "http"
+    traffic_weight {
+      latest_revision = true
+      percentage      = 100
+    }
+  }
+
+  template {
+    # Exactly one copy: the ledger lives in memory, so a second copy would hold a different ledger.
+    min_replicas = 1
+    max_replicas = 1
+
+    container {
+      name   = "appliance"
+      image  = var.image_ref
+      cpu    = 0.5
+      memory = "1Gi"
+
+      # Container Apps ignores the Dockerfile's HEALTHCHECK; these probes carry it. /api/health needs no token.
+      startup_probe {
+        transport               = "HTTP"
+        path                    = "/api/health"
+        port                    = 8080
+        interval_seconds        = 5
+        failure_count_threshold = 24
+      }
+      liveness_probe {
+        transport        = "HTTP"
+        path             = "/api/health"
+        port             = 8080
+        interval_seconds = 30
+      }
+      readiness_probe {
+        transport = "HTTP"
+        path      = "/api/health"
+        port      = 8080
+      }
+
+      dynamic "env" {
+        for_each = local.appliance_env
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+    }
+  }
+}

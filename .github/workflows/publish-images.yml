@@ -1,0 +1,205 @@
+# Actions are pinned to full commit SHAs (version in the trailing comment); Dependabot (github-actions ecosystem)
+# proposes updates.
+# The appliance image, docker.io/hybridcloudworks/img-cc-appliance-app (ADR 0008, decision 5). Two paths, two jobs, and
+# only one of them can reach Docker Hub:
+#   dry-run  (contents: read; Run workflow, on main only)  builds infrastructure/docker/Dockerfile into the runner's
+#                              own Docker, runs the start-up proofs (scripts/image-proofs.sh) and the Trivy scan
+#                              (scripts/scan-image.sh), and stops. No login, no push, no signature, no token request.
+#   publish  (id-token: write; a pushed vMAJOR.MINOR.PATCH tag only, and only when the repository variable
+#            DOCKERHUB_ENABLED == 'true')  checks the tag against every version (scripts/check-release-version.py),
+#                              logs in to Docker Hub through its OIDC connection, builds ONCE and pushes BY DIGEST with
+#                              no tag, pulls that exact digest back and runs the same proofs and the same scan on it,
+#                              signs it with cosign (keyless) and attaches the build's provenance
+#                              (scripts/sign-image.sh), verifies both (scripts/verify-signed-image.sh), and only then
+#                              gives the digest its two tags, v<version> and sha-<commit>.
+# A failed proof, scan, signature or verification leaves no tag. What it can leave is the untagged digest on Docker
+# Hub (and, after the signing step, its signature): nothing points at it, and the README says how to remove it.
+# Deployments use the digest this run prints, never a tag.
+#
+# No password or access token exists anywhere. docker/login-action with no password, registry docker.io and
+# DOCKERHUB_OIDC_CONNECTIONID exchanges this job's GitHub OIDC token (a short-lived proof of which repository, workflow
+# and tag is asking) for a Docker token that lasts fifteen minutes. The connection's rule trusts tag refs only, so a
+# login from main would be refused; the dry run never asks for one. DOCKERHUB_CONNECTION is the connection's id, an
+# identifier, not a secret. cosign signs the same way: Sigstore issues a one-time certificate that names this workflow
+# and tag, so there is no signing key to keep.
+#
+# The same tag also starts publish-core.yml, which releases the engine wheel. The two workflows share nothing: no
+# artifact, no concurrency group and no write to the repository from this one (it never touches the GitHub Release,
+# which publish-core.yml requires to hold exactly its own four files). Either can succeed when the other fails.
+# The image names (IMAGE, and CANDIDATE for the copy in the runner's own Docker) are written once, below.
+name: publish-images
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: publish-images-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  IMAGE: docker.io/hybridcloudworks/img-cc-appliance-app
+  DOCKERHUB_ORG: hybridcloudworks
+  CANDIDATE: hcw-cloud-crawler-appliance:candidate
+  # The cosign release that signs and verifies. scripts/sign-image.sh and scripts/verify-signed-image.sh were written
+  # for cosign 3 (the same release the NetworkEyes App pins).
+  COSIGN_VERSION: v3.1.3
+jobs:
+  dry-run:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: A manual run is only allowed on main
+        if: github.ref != 'refs/heads/main'
+        env: { REF: "${{ github.ref }}" }
+        run: |
+          echo "::error::the dry run runs on the main branch only (this run is on $REF): Run workflow, Branch: main"
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with: { python-version: "3.15" }
+      # The plain mode, as on every pull request: it stays green between releases, while main still has entries under
+      # Unreleased. The full tag checks are rehearsed by the dry run of publish-core.yml and run for real in `publish`.
+      - name: Every place that names the release version agrees
+        run: python scripts/check-release-version.py
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # load: true puts the image into the runner's own Docker; provenance cannot be loaded that way, and the dry run
+      # publishes nothing to attach it to.
+      - name: Build the image into the runner's own Docker (nothing is pushed)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: infrastructure/docker/Dockerfile
+          load: true
+          push: false
+          tags: ${{ env.CANDIDATE }}
+          provenance: false
+          sbom: false
+      - name: Start-up proofs (refusals, user 10001, no pip, no cloud SDK, read-only start, health)
+        run: bash scripts/image-proofs.sh "$CANDIDATE"
+      - name: Trivy scan of the image (fixable HIGH and CRITICAL fail the run)
+        run: bash scripts/scan-image.sh "$CANDIDATE"
+      - name: Say what this run did and did not do
+        run: |
+          {
+            echo "### Dry run only"
+            echo ""
+            echo "The image was built, proved and scanned on this runner."
+            echo "Nothing was pushed, tagged or signed, and there was no Docker Hub login."
+            echo "An image is published only by a pushed v* tag, and only while DOCKERHUB_ENABLED is true (README, \"Releasing the image\")."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.DOCKERHUB_ENABLED == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write # the Docker Hub token exchange, and Sigstore's one-time signing certificate
+    steps:
+      # First, so a missing connection id fails in seconds and before anything is built.
+      - name: DOCKERHUB_CONNECTION holds a connection id
+        env: { CONNECTION_ID: "${{ vars.DOCKERHUB_CONNECTION }}" }
+        run: |
+          set -euo pipefail
+          uuid='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+          if [[ ! "$CONNECTION_ID" =~ $uuid ]]; then
+            echo "::error::DOCKERHUB_ENABLED is true, but the repository variable DOCKERHUB_CONNECTION is not an OIDC connection id (a UUID, copied from the connection in Docker Home). See the README, \"Releasing the image\"."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with: { python-version: "3.15" }
+      - name: The tag, the versions and the changelog agree, and the commit is on main
+        env: { REF_NAME: "${{ github.ref_name }}" }
+        run: python scripts/check-release-version.py --tag "$REF_NAME" --ancestor-of origin/main
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with: { cosign-release: "${{ env.COSIGN_VERSION }}" }
+      - name: Log in to Docker Hub through the OIDC connection (to push the build)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        env:
+          DOCKERHUB_OIDC_CONNECTIONID: ${{ vars.DOCKERHUB_CONNECTION }}
+          DOCKERHUB_OIDC_EXPIREIN: "900"
+        with:
+          registry: docker.io
+          username: ${{ env.DOCKERHUB_ORG }}
+      # Built once. The digest pushed here is the one that is proved, scanned, signed, tagged and printed. The
+      # provenance schema is pinned to SLSA v0.2 because the two signing scripts read that shape.
+      - id: build
+        name: Build once and push by digest, with provenance (no tag yet)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: infrastructure/docker/Dockerfile
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ github.ref_name }}
+          provenance: mode=max,version=v0.2
+          sbom: false
+      - name: Pull that exact digest back into the runner's own Docker
+        env: { DIGEST: "${{ steps.build.outputs.digest }}" }
+        run: |
+          set -euo pipefail
+          if ! [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::the build reported no digest (got '${DIGEST}')"; exit 1
+          fi
+          docker pull "${IMAGE}@${DIGEST}"
+          docker tag "${IMAGE}@${DIGEST}" "$CANDIDATE"
+      - name: Start-up proofs on the pushed digest (refusals, user 10001, no pip, no cloud SDK, read-only start, health)
+        run: bash scripts/image-proofs.sh "$CANDIDATE"
+      - name: Trivy scan of the pushed digest before it gets a tag (fixable HIGH and CRITICAL fail the run)
+        run: bash scripts/scan-image.sh "$CANDIDATE"
+      # A new login after the proofs and the scan: the first token (900 seconds) may have run out by now.
+      - name: Log in again to Docker Hub (to sign and tag)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        env:
+          DOCKERHUB_OIDC_CONNECTIONID: ${{ vars.DOCKERHUB_CONNECTION }}
+          DOCKERHUB_OIDC_EXPIREIN: "900"
+        with:
+          registry: docker.io
+          username: ${{ env.DOCKERHUB_ORG }}
+      - name: Sign the digest with cosign (keyless) and attach the build provenance
+        env: { DIGEST: "${{ steps.build.outputs.digest }}" }
+        run: bash scripts/sign-image.sh "${IMAGE}@${DIGEST}"
+      - name: Verify the signature and the provenance (this workflow, this tag, this commit)
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          EXPECTED_REF: ${{ github.ref }}
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: bash scripts/verify-signed-image.sh "${IMAGE}@${DIGEST}"
+      - name: Tag the verified digest (the same image, no rebuild)
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create --tag "${IMAGE}:${REF_NAME}" --tag "${IMAGE}:sha-${GITHUB_SHA::7}" "${IMAGE}@${DIGEST}"
+      - name: Record the digest for deployments, and how to verify it
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          identity="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/.github/workflows/publish-images.yml@refs/tags/${REF_NAME}"
+          {
+            echo "### Published image"
+            echo ""
+            echo "Deploy this digest (the value of \`image_ref\`), never a tag:"
+            echo ""
+            echo '```text'
+            echo "${IMAGE}@${DIGEST}"
+            echo '```'
+            echo ""
+            echo "Tags that point at it: \`${REF_NAME}\` and \`sha-${GITHUB_SHA::7}\`."
+            echo ""
+            echo "To check the signature (cosign 3 or later):"
+            echo ""
+            echo '```text'
+            echo "cosign verify --certificate-identity ${identity} --certificate-oidc-issuer https://token.actions.githubusercontent.com ${IMAGE}@${DIGEST}"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

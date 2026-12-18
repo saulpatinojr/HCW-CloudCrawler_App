@@ -53,6 +53,9 @@ EXPECTED_REQUIRED_CHECKS = [
     "pip-audit",
     "secret-scan",
     "image",
+    # Added 2026-12-18 with the deployment code (ADR 0008). The live ruleset gains it when the owner next runs
+    # `protect-main` with apply (README, "Branch and tag protection"); until then the job runs but is not required.
+    "terraform",
 ]
 
 # The live rulesets (read 2026-10-25, ids 25778314 and 25778330) as the payload builders of repository-admin.yml
