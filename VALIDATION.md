@@ -867,12 +867,14 @@ A review of the first commit found one serious fault and several gaps in the tes
   second build of the same commit is a different image; "Re-run failed jobs" on a tag whose image was already
   published would have built a new image and moved `v<version>` to it. The publishing job now asks Docker Hub, before
   it builds, whether the version tag exists (`scripts/refuse-published-tag.sh`), and stops when it does or when it
-  cannot tell. The version tag is now created first and on its own. **Not run against Docker Hub:** the script was
-  run against a stand-in for `curl` only. It relies on two things that were not observed here: that Docker Hub's
-  token address gives an anonymous read token for a public repository, and that the registry answers `404` for a tag
-  that does not exist and `200` for one that does. If either is different, the script fails closed: the job stops
-  before anything is built, and that version's image is not published until the script is corrected in a later
-  version.
+  cannot tell. The version tag is now created first and on its own. **The script itself was run against a stand-in
+  for `curl` only.** Its two questions were then asked by hand on 2026-12-18, read-only, of a public sibling
+  repository on Docker Hub: the token address gave an anonymous read token, a tag that does not exist answered
+  `404`, and a tag that exists answered `429` (too many anonymous requests from this session's shared address), not
+  `200`. So `404` is observed and `200` is not. A `429` stops the job like any other answer that is not `404`, which
+  is the safe direction, and its message says to look for the tag on the Tags page. Whether a GitHub runner gets
+  `200` or `429` for a published tag is not known until the first re-run of a published version; either way nothing
+  is built or moved.
 - **A gate could be softened unnoticed** (`|| true` after the scan, the verification or the proofs). The tests now
   hold each gate step to its exact one-line command and forbid `||`, `set +e`, `; true`, `continue-on-error` and a
   step-level `if:` in the workflow.

@@ -727,12 +727,16 @@ def test_the_guard_needs_the_image_name_from_the_workflow(registry):
 def test_only_two_status_codes_decide_and_everything_else_fails_closed():
     script = (ROOT / "scripts" / "refuse-published-tag.sh").read_text(encoding="utf-8")
     cases = script.split('case "$status" in', 1)[1].split("esac", 1)[0]
-    assert re.findall(r"(?m)^  (\S+)\)$", cases) == ["404", "200", "*"], (
-        "404 goes on, 200 refuses, the rest cannot tell"
+    assert re.findall(r"(?m)^  (\S+)\)$", cases) == ["404", "200", "429", "*"], (
+        "404 goes on, 200 refuses, 429 and the rest cannot tell"
+    )
+    too_many = cases.split("  429)", 1)[1].split("  *)", 1)[0]
+    assert too_many.count("cannot_tell ") == 1 and "the registry answered HTTP 429" in too_many, (
+        "429 cannot tell either; it only says where to look"
     )
     go_on = cases.split("  200)", 1)[0]
     assert "exit" not in go_on, "only the 404 branch falls through to a normal end"
-    assert "exit 1" in cases.split("  200)", 1)[1].split("  *)", 1)[0]
+    assert "exit 1" in cases.split("  200)", 1)[1].split("  429)", 1)[0]
     assert 'cannot_tell "the registry answered HTTP ${status}"' in cases.split("  *)", 1)[1]
     assert re.search(r"(?m)^cannot_tell\(\) \{\n(?:  .*\n)+?  exit 1\n\}", script), "cannot_tell always exits 1"
     for line in script.splitlines():

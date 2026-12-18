@@ -59,6 +59,11 @@ case "$status" in
     say_error "this version is already published; nothing was changed. ${REF} exists on Docker Hub, and a published version is never rebuilt or moved. If this is a re-run of a release whose image was published, there is nothing left to do; if a change is needed, release the next version."
     exit 1
     ;;
+  429)
+    # Seen on 2026-12-18 from a shared address: Docker Hub limits anonymous requests for a tag that EXISTS, while a
+    # missing tag still answers 404. So a 429 here often means the version is already published.
+    cannot_tell "the registry answered HTTP 429, too many anonymous requests from this address; Docker Hub gives this answer for a tag that exists more often than for one that does not, so first look for the tag on the repository's Tags page"
+    ;;
   *)
     cannot_tell "the registry answered HTTP ${status}"
     ;;
