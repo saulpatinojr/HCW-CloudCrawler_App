@@ -13,6 +13,18 @@ once, merge one before rebasing the next.
 
 ### Added
 
+- **A proposed decision record for running the App hosted: [ADR 0008](docs/adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md).**
+  A decision record writes down a choice and why it was made. On 2026-12-18 the owner decided to build the hosted run
+  (the App reaching Azure with no person signed in) and a published appliance image next; this record proposes how, and
+  it changes no code, workflow or infrastructure. In short: two container apps in one Azure Container Apps environment,
+  the appliance and Microsoft's Azure MCP Server 3.0.0 image unchanged and pinned by digest; the appliance calls it over
+  HTTP; each app has its own managed identity (an identity Azure gives a running resource, with no password to store),
+  and only the Azure MCP one can read Azure, with the built-in Reader role; the image is published as
+  `docker.io/hybridcloudworks/img-cc-appliance-app` on a release tag only, signed, and pulled by digest; the deployment
+  is Terraform that an agent validates and only the owner applies. The record lists what was checked against the pinned
+  server on 2026-12-18 (it does serve HTTP, with the same twelve tools as the contract snapshot) and the three things
+  that could not be checked without Docker or Azure. The operator pane, the persistent ledger and on-behalf-of sign-in
+  stay "not yet". The next decision record number is now 0009 (`CLAUDE.md`, `CONTRIBUTING.md`, `docs/adr/README.md`).
 - **CI now checks that the built image runs the Python that `versions.env` names.** A new step in the `image` job
   of `ci.yml` asks the freshly built appliance image for `python --version` and fails, naming both versions, when the
   answer is not `PYTHON_VERSION` from `infrastructure/docker/versions.env`. The `lint` job already proved that every
