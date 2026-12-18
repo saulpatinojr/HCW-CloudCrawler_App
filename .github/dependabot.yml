@@ -47,7 +47,8 @@ updates:
         patterns:
           - "pydantic"
           - "pydantic-core"
-      # httpx2 requires one exact httpcore2 (both arrive through the mcp SDK), so they move together here.
+      # httpx2 requires one exact httpcore2, so they move together here. httpx2 is the HTTP client of the mcp SDK and of
+      # the hosted Azure MCP connection (mcp_host/host.py), which is why pyproject.toml names it directly.
       httpx2:
         patterns:
           - "httpx2"

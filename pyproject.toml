@@ -11,6 +11,8 @@ dependencies = [
   "uvicorn==0.56.0",
   "pydantic==2.14.4",
   "mcp==2.3.0",
+  # The HTTP client the mcp SDK already brings. Named here because the hosted Azure MCP connection imports it itself.
+  "httpx2==2.16.0",
   "pyjwt[crypto]==2.15.1",
 ]
 
@@ -45,7 +47,7 @@ cloud-crawler-core = { workspace = true }
 testpaths = ["tests", "packages/cloud-crawler-core/tests"]
 addopts = "-ra -m 'not azmcp'"
 markers = [
-  "azmcp: starts the real Azure MCP Server 3.0.0 through npx (needs Node.js and network; no Azure sign-in)",
+  "azmcp: starts the real Azure MCP Server 3.0.0 through npx, over stdio or HTTP (needs Node.js and network; no Azure sign-in)",
 ]
 filterwarnings = [
   "error::DeprecationWarning:cloud_crawler_core",

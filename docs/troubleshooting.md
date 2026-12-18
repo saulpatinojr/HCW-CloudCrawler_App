@@ -113,7 +113,15 @@ Another program is already using the port (8080 unless you changed it).
 | --- | --- | --- |
 | An empty ledger after a restart | Nothing is saved to disk. | Expected; hand the evidence in again. |
 | Many `unknown` verdicts | The evidence is missing, older than `CC_EVIDENCE_TTL_HOURS`, or lacks the property the check reads. A single virtual machine always gives `unknown` for zone redundancy. | Hand in fresh evidence; the verdict names the missing property. |
-| No `collection_run_azure` tool | No Azure source is set. | Set `CC_AZMCP_MODE` to `recorded` or `stdio`. |
+| No `collection_run_azure` tool | No Azure source is set. | Set `CC_AZMCP_MODE` to `recorded`, `stdio` or `http`. |
+| `collection_run_azure` answers `server_unreachable` | Hosted mode: nothing answered at `CC_AZMCP_URL`, or something that is not Azure MCP Server answered. When a run is starting the program tries to connect a second time, one second later; a tool call in the middle of a run is tried once. No evidence was written for it. | Check the address and that the Azure MCP container is running. |
+| `collection_run_azure` answers `server_timeout` | Hosted mode: the server did not finish its answer within `CC_AZMCP_READ_TIMEOUT_SECONDS` (counted for the whole answer, however slowly it arrives). No evidence was written. | Read the Azure MCP container's log; raise the timeout (230 at most). |
+| `collection_run_azure` answers `server_auth` | Hosted mode: Azure MCP Server refused the program's sign-in, even after a fresh token. No evidence was written. | Check `CC_AZMCP_AUDIENCE`, and that the role `Mcp.Tools.ReadWrite.All` is assigned to the program's managed identity. |
+| `collection_run_azure` answers `identity_unavailable` | Hosted mode: the container's identity endpoint gave no token, so nothing was sent to the server. | Check the container app has its managed identity attached and `CC_AZMCP_IDENTITY_CLIENT_ID` is that identity's client id. |
+| `collection_run_azure` answers `server_version` | Hosted mode: the server that answered is not Azure MCP Server 3.0.0. No evidence was written. | Check the Azure MCP image and its digest. |
+| `collection_run_azure` answers `overloaded` | Hosted mode: another collection run was still using the connection after five seconds. The program runs one collection at a time. No evidence was written. | Wait for the other run to finish, then run it again. |
+| A run finishes with `errors` that say `tool_error` | A tool answered an error, or answered something the program could not read or store (not valid JSON, nested thousands of levels deep, or empty). Nothing was stored for that tool. | Run it again; if it repeats, read the Azure MCP container's log. |
+| A run finishes with `errors` such as `server_timeout` | One tool failed in the middle of a run. The run recorded the code and went on; nothing was made up for the missing result. | Run it again; checks that needed the missing result answer `unknown` until then. |
 | `stdio` mode fails to start | Node.js is missing (22 or later; 26 is the version CI uses), you are offline, or you are not signed in. | Install Node.js 26, run `az login`, and follow [Configuration](configuration.md), "Use real Azure data". |
 | `"production": false` | It always says this. | Nothing to fix. |
 

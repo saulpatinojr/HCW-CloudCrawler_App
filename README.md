@@ -35,10 +35,17 @@ decisions that bind this repository are recorded as ADRs in `docs/adr/`.
 
 Azure MCP Server is consumed as a separate process, pinned to **3.0.0**
 (ADR 0001). The appliance never links it, never forks it and never stores an
-Azure credential. Today the App edition starts the server as a child process
-over stdio with the developer's own credential chain (the development model);
-running under a managed identity, or forwarding a user's delegated token
-through Azure MCP's on-behalf-of flow, is planned with the HTTP transport.
+Azure credential. The App edition can reach it in two ways. On a developer's
+computer it starts the server as a child process over stdio (the two programs
+pass messages through the child's input and output) with the developer's own
+credential chain; that is the development model. Hosted, it can call a
+separate Azure MCP Server over HTTP and sign in to it with a managed identity
+(an identity Azure gives to a running resource, with no password or key);
+that connection exists in the code, is off by default and has **not yet been
+run against a real managed identity**
+([ADR 0008](docs/adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md),
+"Connecting to a hosted Azure MCP Server" below). Forwarding a person's own
+token through Azure MCP's on-behalf-of flow is not built.
 The AddOn edition cannot reach Azure at all (ADR 0003).
 
 ## Is there a user interface?
@@ -68,8 +75,10 @@ First implementation slice. What exists today:
   a table of azurerm types, and whatever Terraform cannot say stays `unknown` ([ADR 0005](docs/adr/0005-terraform-evidence-is-read-through-a-provider-type-table.md));
 - the Azure MCP host (`src/cloud_crawler_appliance/mcp_host`): Azure MCP
   Server 3.0.0 as a child process over stdio (the development model, the
-  developer's own credential chain, nothing held by the appliance) or a
-  recorded host that replays the fictional results in `samples/azure-mcp`;
+  developer's own credential chain, nothing held by the appliance), a
+  recorded host that replays the fictional results in `samples/azure-mcp`,
+  or a hosted server called over HTTP under a managed identity (off by
+  default; see "Also today" below);
   a read-only tool allow-list the contract test proves against the pinned
   snapshot; the result-to-evidence mapping (tool, server, version, protocol,
   parameter hashes, subject) and the standard collection sequence;
@@ -97,7 +106,9 @@ First implementation slice. What exists today:
   `collection_run_azure`, the one tool with `meta.callsAzure: true`; and a
   flat `/api/health` whose `azureConnectivity` names the host mode;
 - a contract test that starts the real Azure MCP Server 3.0.0 over stdio and
-  snapshots its tool list, so an unreviewed upgrade fails the build;
+  snapshots its tool list, so an unreviewed upgrade fails the build, and a
+  second one that starts it over HTTP on this computer's own address and
+  compares its tool list with the same snapshot;
 - three acceptance scenarios, in-process and over streamable HTTP: the
   zone-redundancy contradiction, the six-claim "production platform
   baseline" over every wave-one detector, and the Azure observations
@@ -107,10 +118,21 @@ First implementation slice. What exists today:
 Also today: optional Microsoft Entra sign-in on `/api` and `/mcp` (ADR 0004, off by
 default; see "Signing in with Microsoft Entra" below).
 
-Not yet: the HTTP transport to a hosted Azure MCP (managed identity or
-on-behalf-of), live collectors beyond the standard sequence, the persistent
-ledger, the `cost-ceiling` detector, the operator pane, Container Apps
-deployment.
+Also today, off by default: **the hosted connection** (`CC_AZMCP_MODE=http`,
+[ADR 0008](docs/adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md)).
+The appliance can call an Azure MCP Server 3.0.0 that runs in its own
+container, over HTTP, and sign in to it with its own managed identity. It is
+tested against a fake server and a fake identity on this computer, and the
+real 3.0.0 server answers it over HTTP on this computer's own address. **It
+has not yet been exercised against a real managed identity:** no token was
+ever asked from Azure, no call to Azure was made, and the container image was
+never run. See "Connecting to a hosted Azure MCP Server" below.
+
+Not yet: forwarding a person's own token to a hosted Azure MCP
+(on-behalf-of), a published container image and the Container Apps
+deployment code that the hosted connection needs to run anywhere, live
+collectors beyond the standard sequence, the persistent ledger, the
+`cost-ceiling` detector, the operator pane.
 The roadmap is section 22 of the proposal; nothing here is production.
 
 ## Getting started
@@ -160,6 +182,83 @@ sent):
 ```bash
 uv run pytest tests/contract -q -m azmcp
 ```
+
+## Connecting to a hosted Azure MCP Server
+
+This is the hosted connection of
+[ADR 0008](docs/adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md): the appliance calls an Azure MCP
+Server 3.0.0 that runs somewhere else (in its own container), over HTTP, instead of starting one as a child process.
+It is **off by default**, and it changes nothing for the other modes.
+
+**What has and has not been run.** The connection is tested on this computer against a fake server and a fake
+identity, and the real Azure MCP Server 3.0.0 answers it over HTTP on this computer's own address (`initialize` and
+`tools/list` only). It has **not** been exercised against a real managed identity: no token was ever asked from
+Azure, no call to Azure was made, and the container image was never run. The image and the deployment code that
+would run it in Azure are the next piece of work and do not exist yet, so today there is nowhere hosted to switch
+this on. [VALIDATION.md](VALIDATION.md) has the detail.
+
+**How it signs in, and what it holds.** A managed identity is an identity Azure gives to a running resource, with no
+password or key that anyone holds. When a run starts, the appliance asks its own container's identity endpoint (a
+local address Azure provides inside the container) for a token whose audience is the Azure MCP Server's app
+registration, and sends that token with each request. It does this with one plain HTTP request and no Azure SDK
+(Microsoft Learn,
+[Managed identities in Azure Container Apps](https://learn.microsoft.com/azure/container-apps/managed-identity)).
+The token is for the Azure MCP application only. It cannot be used against Azure itself, it is kept in memory until
+shortly before it expires, and it is never written to a log, a file, the ledger or a response. The start-up refusals
+under "Rules that do not bend" are unchanged: a managed identity needs none of those variables.
+
+### Settings
+
+None of these is a secret. All are refused or checked at start-up, and the message names the setting.
+
+| Setting | Needed | Example | Meaning |
+| --- | --- | --- | --- |
+| `CC_AZMCP_MODE` | yes | `http` | `off` (default), `recorded`, `stdio` or `http`. |
+| `CC_AZMCP_URL` | yes | `https://hcw-sample-azmcp.example.test/` | The Azure MCP Server's address. It must start with `https://`, unless the host is `127.0.0.1` or `localhost` (a test server on this computer). No user name, password, query or fragment. |
+| `CC_AZMCP_AUTH` | no | `managed-identity` | `managed-identity` (the default) or `none`. `none` sends no token and is accepted only when the address is `127.0.0.1` or `localhost`. |
+| `CC_AZMCP_AUDIENCE` | with `managed-identity` | `api://00000000-0000-0000-0000-000000000004` | The audience of the token: `api://` followed by the client id of the Azure MCP Server's app registration. |
+| `CC_AZMCP_IDENTITY_CLIENT_ID` | with `managed-identity` | `00000000-0000-0000-0000-000000000005` | The client id of the appliance's own user-assigned managed identity. |
+| `CC_AZMCP_CONNECT_TIMEOUT_SECONDS` | no | `5` | How long to wait for a connection. Default 5, from 1 to 30. |
+| `CC_AZMCP_READ_TIMEOUT_SECONDS` | no | `180` | How long one request may take in all, from sending it to the last byte of its answer. Default 180, from 10 to 230 (Azure Container Apps allows one request 240 seconds). |
+
+The appliance refuses to start, with exit code 3 and one line that names the setting, when: the mode is `http` and
+the address is missing, is plain `http://` to anything but this computer, or carries a user name, a query or a
+fragment; `CC_AZMCP_AUTH=none` is used with an address that is not this computer's own; the audience or the client
+id is missing or is not the expected shape; a timeout is out of range; or any of `CC_AZMCP_URL`, `CC_AZMCP_AUTH`,
+`CC_AZMCP_AUDIENCE` and `CC_AZMCP_IDENTITY_CLIENT_ID` is set while the mode is not `http` (so a half-finished setup
+cannot look connected). Azure itself provides `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` inside a container app that
+has a managed identity; you never set those by hand.
+
+### What you see
+
+`GET /api/health` reports `"azureConnectivity": "http-managed-identity"`. That line says what is configured. It is
+not a live check, and the health route calls nothing. (With `CC_AZMCP_AUTH=none`, the local test setting, it reports
+`http-local-test-no-identity` instead, so a test setup is never mistaken for a hosted one.)
+
+When `collection_run_azure` cannot reach the server, it answers an error that starts with one of these codes, and it
+**writes no evidence and invents no observation**:
+
+| Code | What happened | What to check |
+| --- | --- | --- |
+| `server_unreachable` | Nothing answered at the address, or something that is not Azure MCP Server answered (a gateway error, a wrong path). When a run is starting, the appliance tries to connect a second time, one second later; a tool call in the middle of a run is tried once. | The address in `CC_AZMCP_URL`; that the Azure MCP container is running. |
+| `server_timeout` | The server did not finish its answer within `CC_AZMCP_READ_TIMEOUT_SECONDS`, counted for the whole answer. | `CC_AZMCP_READ_TIMEOUT_SECONDS`; the Azure MCP container's own log. |
+| `server_auth` | Azure MCP Server refused the appliance's sign-in. The appliance asked for a fresh token once and was refused again, or its identity does not hold the application role. | `CC_AZMCP_AUDIENCE`; that the role `Mcp.Tools.ReadWrite.All` is assigned to the appliance's identity. |
+| `identity_unavailable` | The container's identity endpoint gave no token, so nothing was sent to the server. | That the container app has the managed identity attached; `CC_AZMCP_IDENTITY_CLIENT_ID`. |
+| `server_version` | The server that answered is not Azure MCP Server 3.0.0, or did not say which version it is. | The Azure MCP image and its digest. |
+| `overloaded` | Another collection run was still using the connection after a wait of five seconds. The appliance has one connection and runs one collection at a time. | Wait for the other run to finish, then run it again. |
+
+The first five codes are the ones ADR 0008 names. `overloaded` was added when the connection was reviewed: without
+it, a second run would have waited for the first with no limit.
+
+When one tool fails in the middle of a run, the run records that tool's code and carries on with the next one. An
+observation that was not made is never filled in from an earlier one; a detector that needed it answers `unknown`,
+which lowers coverage and never the score. The same goes for an answer the appliance cannot read or store (one that is
+not valid JSON, is nested thousands of levels deep, or says nothing at all): that tool is recorded as `tool_error` and
+the run carries on.
+
+A tool call is never run twice. The one request the appliance sends a second time is one the server answered `401`
+(sign-in refused): the server refused it before running anything, so sending it again with a fresh token cannot run a
+tool twice. A call that timed out or lost its connection may already have been run, so it is not sent again.
 
 ## Signing in with Microsoft Entra
 

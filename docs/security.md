@@ -48,6 +48,11 @@ sign-in does not cover yet is on [Known limitations](known-limitations.md).
 - **It holds no Azure secret.** It refuses to start when any of `AZURE_CLIENT_SECRET`,
   `AZURE_CLIENT_CERTIFICATE_PATH`, `AZURE_CLIENT_CERTIFICATE_PASSWORD`, `AZURE_USERNAME` or `AZURE_PASSWORD` is set.
   Identity is meant to be a managed identity or a person's delegated token forwarded per request, never a stored secret.
+- **In hosted mode it holds one token, in memory only.** With `CC_AZMCP_MODE=http` it asks its own managed identity for
+  a token that only the Azure MCP Server accepts. That token cannot be used against Azure itself, is asked for with a
+  plain HTTP request and no Azure SDK, is never sent through a proxy or along a redirect, and is never written to a
+  log, a file, the ledger, an error message or a response. This has been tested against fakes only, not against real
+  Azure ([Known limitations](known-limitations.md)).
 - **Its logs hold no content.** Log lines carry counts, durations, flags and hashed identifiers. A rejected token is
   logged as a status and a fixed reason word.
 - **It redacts what it ingests.** Payloads are redacted when they arrive, and the raw payload's hash is taken before

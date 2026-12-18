@@ -73,13 +73,14 @@ installed.
     You should see `No known vulnerabilities found`.
 
 7. **Check the Azure MCP contract.** This starts the real Azure MCP Server 3.0.0 through `npx` and compares its tool list
-   with the saved list. It makes no Azure call and needs no sign-in.
+   with the saved list, first as a child process and then over HTTP on this computer's own address (`127.0.0.1`). It
+   makes no Azure call and needs no sign-in, and each test stops the server it started.
 
     ```text
     uv run --frozen pytest tests/contract -q -m azmcp
     ```
 
-    You should see `1 passed`. A failure means the server's tools changed; do not update the saved list without review.
+    You should see `3 passed`. A failure means the server's tools changed; do not update the saved list without review.
 
 8. **Build the documentation site and check its links.**
 

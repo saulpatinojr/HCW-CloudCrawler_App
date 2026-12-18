@@ -20,7 +20,7 @@ import pytest
 from mcp.client import Client
 from mcp.client.stdio import StdioServerParameters
 
-from cloud_crawler_appliance.mcp_host.contract import ALLOWED_TOOLS, PIN, server_params
+from cloud_crawler_appliance.mcp_host.contract import ALLOWED_TOOLS, PIN, is_pinned_version, server_params
 
 SNAPSHOT = Path(__file__).with_name("snapshots") / f"azmcp-{PIN}-tools.json"
 
@@ -53,7 +53,7 @@ def test_tools_list_matches_the_pinned_snapshot():
     async def run():
         async with Client(_params(), read_timeout_seconds=180) as client:
             assert client.server_info is not None
-            assert client.server_info.version.startswith(PIN), client.server_info.version
+            assert is_pinned_version(client.server_info.version), client.server_info.version
             listed = await client.list_tools()
             return client.server_info.version, _snapshot_of(listed.tools)
 
@@ -62,7 +62,7 @@ def test_tools_list_matches_the_pinned_snapshot():
         SNAPSHOT.parent.mkdir(parents=True, exist_ok=True)
         SNAPSHOT.write_text(json.dumps({"serverVersion": version, "tools": current}, indent=2, sort_keys=True) + "\n")
     expected = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
-    assert expected["serverVersion"].startswith(PIN)
+    assert is_pinned_version(expected["serverVersion"])
     assert set(current) == set(expected["tools"]), sorted(set(current) ^ set(expected["tools"]))
     for name, tool in current.items():
         assert tool == expected["tools"][name], f"contract of {name} changed"

@@ -306,9 +306,11 @@ reached Azure, a registry or a workflow from the session.
 - Ten detectors (the wave-one set and the three Azure observation detectors) and fourteen tools (fifteen with a
   host); the ledger is in memory and not partitioned by tenant or session yet. The `cost-ceiling` detector and
   `cost_estimate_attach` are not in this slice.
-- The Azure MCP host speaks stdio only. The HTTP transport to a hosted server under a managed identity or an
-  on-behalf-of token (the Container Apps model of proposal section 10.2) is not implemented; `azureConnectivity`
-  therefore reports `stdio-developer-credential` or `recorded`, never `managed-identity` or `obo`.
+- The Azure MCP host can call a hosted server over HTTP under a managed identity (`CC_AZMCP_MODE=http`, ADR 0008),
+  but that route has **never met real Azure**: no token was asked from a real managed identity, no token was accepted
+  by a real Azure MCP Server, no Azure call was made and the container image was never run (see "Ran for the hosted
+  Azure MCP connection" below). Nothing deploys the second container or the identities yet. The on-behalf-of route (a
+  person's own token forwarded to Azure) is not implemented; `azureConnectivity` never reports `obo`.
 - The observation detectors ignore tag selectors (Advisor and policy rows carry no tags) and match the claim's
   `resourceTypes` against the recommendation's impacted type; a record whose rows all lie outside the decision's
   scope says nothing about it and the claim answers `unknown`. The caller class in `meta.caller` is declared here and enforced by the website's orchestrator, as
@@ -322,7 +324,8 @@ reached Azure, a registry or a workflow from the session.
   that this slice does not have; the reading says so.
 - Resource Graph exports carry no diagnostic settings, locks or sub-resource encryption state; claims on those stay
   `unknown` until the App edition's collectors exist.
-- `/api/health` reports `azureConnectivity: not-configured` unless `CC_AZMCP_MODE` names a host.
+- `/api/health` reports `azureConnectivity: not-configured` unless `CC_AZMCP_MODE` names a host. With `http` it
+  reports `http-managed-identity`, which states the configuration and is not a live check of the server.
 - Redaction (`_SECRET_SHAPED`) covers the secret shapes it knows and no others. Of a private key it replaces the header line only; `redact_payload` scans text values only. A match stops at the end of the second segment of a token, so the signature of a three-part token stays readable (unchanged), and a key value (`AccountKey=`, `SharedAccessKey=`, `sig=`) that runs straight into a token swallows the token's first segment (unchanged). When two secrets touch with no separator the match boundaries can differ from the pattern before ticket #53: a token whose second segment runs straight into a keyword (`<token>.<segment>AccountKey=<value>`, the same with `SharedAccessKey=`, `sig=` and the private key header) leaves the value readable, where the old pattern did the same unless a `ghp_` match pre-empted the token. `test_redaction_secret_shaped.py` counts such cases in a seeded fuzz (27 in 300,000) and sets ceilings; it is a sample, not a proof. The plain-words version is on the Known limitations page.
 - Sign-in is **off by default**, and that is decided (owner, 2026-10-25, ADR 0004 "Owner decisions"). With `CC_AUTH_MODE=off`, `/api` and `/mcp` accept requests without any sign-in and the
   human-only tools only require a non-empty `actorId`; that is for a trusted lab network only (the README says so). Since the amendment of
@@ -709,3 +712,83 @@ Nothing reached Azure.
 | The workflow itself | no | `publish-core.yml` on GitHub | Not run: a session does not start a publishing workflow. Not seen, therefore: that the `provenance` step's `bundle-path` file is readable by the next step on a GitHub runner, the second artifact's upload and download, `gh attestation verify --bundle` with the runner's gh, and the release with four files. A dry run on `main` with "attest" ticked (after this is merged) exercises all of that except the attaching; the first tag after `v0.1.1` proves the rest |
 | The Scorecard score | no | | Scorecard was not run. The score is its documented rule applied by hand: an asset ending `.intoto.jsonl` on a release counts as provenance |
 | Azure MCP contract test | no | `make test-contract` | Not run: nothing it reads changed |
+
+## Ran for the hosted Azure MCP connection (ADR 0008, follow-up (a))
+
+Run on 2026-12-18 on the branch `kb-cc-http`, on Linux with CPython 3.15.3, uv 0.13.17 and Node.js 24.22.3. The change adds the App's side of the hosted connection: the `http`
+value of `CC_AZMCP_MODE`, its six settings, the HTTP host and the managed identity token request. The engine
+(`packages/cloud-crawler-core`) was not changed.
+
+**Read this first.** Everything below ran on one computer against fakes, plus the real Azure MCP Server 3.0.0 started
+on that computer's own address and asked only `initialize` and `tools/list`. **No token was ever requested from a real
+managed identity. No call to Azure was made. The container image was never built or run.** No workflow was started,
+nothing was pushed and nothing was published.
+
+| Check | Ran | Command | Result |
+| --- | --- | --- | --- |
+| Install, lint and format | yes | `uv sync --all-packages`, `uv run ruff check .`, `uv run ruff format --check .` | Exit 0; all checks passed; 104 files already formatted |
+| Lockfile export | yes | `bash scripts/check-lockfiles.sh` | `lockfile export matches uv.lock`. `pyproject.toml` now names `httpx2==2.16.0`; `uv lock` and `scripts/export-lockfiles.sh` changed only the lines that say what needs it. No package was added or moved |
+| Base image pin, release version | yes | `bash scripts/check-versions.sh`, `uv run python scripts/check-release-version.py` | `ok FROM python:3.15.3-slim-trixie@...`; `release version consistent: 0.1.1` |
+| Tests | yes | `uv run pytest -q --cov=packages --cov=src` | 3030 passed, 3 deselected (the three tests marked `azmcp`); coverage 98.47 percent against the 96 percent gate. 276 cases are new: 133 in `tests/unit/test_http_host.py`, 102 in `tests/unit/test_http_host_hardening.py`, 34 in `tests/security/test_hosted_connection_boundary.py`, 7 in `tests/acceptance/test_acceptance_azure_mcp_http.py` |
+| Azure MCP contract tests | yes | `make test-contract` (`uv run pytest tests/contract -q -m azmcp`) | 3 passed: the stdio test as before, and two over HTTP (see the next table). No `azmcp server start --transport http` process was left running afterwards |
+| Documentation site | yes | `uv run python scripts/build-pages.py` | `built 25 pages in _site; every internal link and fragment resolves` |
+| Security tests | yes | part of the test run (`tests/security`) | Passed. The Makefile has no separate security target |
+| Workflow linters | no | `actionlint`, `zizmor` | Not installed in the session. Only comments changed in `ci.yml`; the workflow tests in `tests/unit` read the file and passed. CI runs both |
+| The image | no | `make image`, the `image` job | Docker was not available. The image's contents do not change (`httpx2` was already installed in it) |
+
+What the new tests prove, and against what:
+
+| What | Against | Result |
+| --- | --- | --- |
+| Each start-up refusal | `Settings.from_env` and a fresh process (`python -m cloud_crawler_appliance`) | 34 bad combinations each raise an error that names the setting and never repeats its value; 15 combinations of a hosted setting with another mode are refused; a fresh process exits 3 with `startup_refused`. Still refused under `AZURE_CLIENT_SECRET` in the `http` mode |
+| Each error code | The in-process fake server and fake identity endpoint (`tests/hosted_fakes.py`, no socket) | `server_unreachable`, `server_timeout`, `server_auth`, `identity_unavailable` and `server_version` each come from the failure they name. A sixth code, `overloaded`, was added in review (see below) |
+| The two single retries | The same fakes | Opening is tried once more, after a recorded wait of one second, when nothing answered; a `401` gets one fresh token and one more try. A timeout, a `403`, a gateway error and a tool call are never tried again |
+| An unreachable server writes nothing | The whole appliance over real loopback sockets, with the server's address pointing at a closed port | The tool answers `server_unreachable`, the evidence list and the review list are empty, and `/api/health` still counts zero evidence |
+| The token is never written | Log lines, error text, tracebacks, the ledger, the run record and the working folder | 12 failure paths and the successful run: no token, identity header, address, audience, client id, subscription id or server reply text in any of them |
+| The identity request has the documented shape | The fake identity endpoint | `GET`, the header `X-IDENTITY-HEADER`, and exactly `resource`, `api-version=2019-08-01` and `client_id`, as Microsoft Learn's "Managed identities in Azure Container Apps" (REST endpoint reference) describes; read with the Microsoft Learn documentation tool on 2026-12-18 |
+| The version check | The fake server | `4.0.0-beta.1`, `2.9.9`, `30.0.0`, an empty version and a server that does not identify itself are all refused before any tool is called |
+| Redaction and the hash taken first | The fake server returning a result with two secret-named fields | The stored record's hash equals the hash of the result as it arrived, and neither value is in the stored record |
+| `callsAzure` | The MCP server built with the HTTP host | `true` on `collection_run_azure` only |
+| The real server over HTTP | `npx @azure/mcp@3.0.0 server start --transport http ...` on `127.0.0.1`, with the arguments ADR 0008 lists (`mcp_host.contract.http_server_args`) | The App's own HTTP host opened it, the server reported `3.0.0`, and its twelve tools equal the committed snapshot. This test adds `--dangerously-disable-http-incoming-auth`, **for the test only and on this computer's own address only**, because no directory exists there to issue a token |
+| The real server with its sign-in on | The same package without that switch, with placeholder directory values | The App's HTTP host got `server_auth`; `GET /health` answered `200` without a token; a `POST` without a token answered `401` with `WWW-Authenticate: Bearer` |
+
+Did not run, and where each is proven:
+
+| Not run | Why | Where it is proven |
+| --- | --- | --- |
+| A token request to a real managed identity | No Azure, no container app, no identity in the session | The owner's first deployment (ADR 0008, "Validation"). Until then the value Azure really puts in `IDENTITY_ENDPOINT` has not been seen; the code accepts an `http://` or `https://` address and answers `identity_unavailable` for anything else |
+| A token accepted by a real Azure MCP Server | The same | The same deployment: one `collection_run_azure` returning evidence with identity mode `managed-identity` |
+| Any call to Azure | Agent sessions never call live Azure (`CLAUDE.md`) | The same deployment |
+| HTTPS between the two containers | Needs the Container Apps environment | The same deployment |
+| The container image | Docker was not available | The `image` job on the pull request; the image publishing follow-up of ADR 0008 |
+| The pull request's checks on GitHub | Nothing was pushed from this session | The pull request |
+
+After an independent review of the first version, these were added and each was proven by breaking the code on
+purpose: 29 single changes were made to the source, one at a time, the test named for it was run, and the change was
+undone. 26 times the test failed; 3 times it hung until it was stopped after 60 seconds, which is the failure those
+three tests exist to prevent (a request, an identity request and a wait with no limit).
+
+| What | Against | Result |
+| --- | --- | --- |
+| No answer breaks a run's record | The fakes, through `collect` and through the `collection_run_azure` tool | A body of 200,000 opening brackets, a result nested 3,000 levels deep, a number such as `NaN`, an empty result, and a result with more rows than the limit each become a code for that one tool; the run record exists, carries the code, and holds the evidence of the other four tools. A cancellation and a keyboard interrupt still pass through |
+| The token and the identity header go nowhere else | The fakes, and one test over real loopback sockets with `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` pointing at a listener that counts connections | A redirect (301, 302, 303, 307, 308) to a second host is not followed by either client; the proxy listener was offered no connection; no request to the server carries the identity header and none to the identity endpoint carries a token; no request leaves before a token is held; the body of a refusal is never read; a token is dropped at least 30 seconds before the longest allowed call could outlive it |
+| Nothing waits without limit | The fakes, with a body that sends one byte every 20 milliseconds for ever | The request is cut off at the total time and answers `server_timeout`, and the next tool is still called; a second run answers `overloaded` after its wait and the host is free again afterwards; the host is released even when closing its connection fails |
+| Reading what the server sends | The fakes | Event streams with CR LF, LF and CR line ends and a leading byte-order mark are read; text holding U+2028, U+0085 and six other unusual line characters is kept whole; a `protocolVersion` that is not a date, or a name over 200 characters, is refused as `server_version` |
+| The version rule | One shared function, both hosts | `3.0.0` and `3.0.0+build` pass; `3.0.01`, `3.0.0-beta-evil`, `3.0.0.1` and 13 other values do not. The real server reported a passing value in both contract tests, and every recording and the snapshot pass |
+
+One behaviour changed for the `stdio` and `recorded` modes too: a result the engine refuses (for example too many
+rows) used to stop the run with an internal error; the run now records the engine's code for that tool and carries on.
+One was deliberately left: an empty answer is still stored as an empty observation in those two modes
+(`docs/known-limitations.md`, "Known rough edges"); only the `http` mode refuses it.
+
+Things worth knowing that the tests do not settle:
+
+- While the test servers ran, the session's network refused connections to `*.in.applicationinsights.azure.com`
+  (Microsoft's usage telemetry), although the tests set `AZURE_MCP_COLLECT_TELEMETRY=false`. Other Azure MCP processes
+  were running in the same session, so those attempts cannot be pinned on the test servers. ADR 0008 records the same
+  observation (fact 17).
+- Microsoft's page says the platform keeps tokens for about a day and that "forcing a token refresh isn't supported".
+  So the fresh token the App asks for after a `401` may be the same token again; the App then answers `server_auth`.
+- A local test server without sign-in (`CC_AZMCP_AUTH=none`, this computer's own address only) is reported by
+  `/api/health` as `http-local-test-no-identity`, and its evidence says identity mode `none`, so it is never mistaken
+  for a hosted run.

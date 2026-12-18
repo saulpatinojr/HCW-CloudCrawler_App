@@ -8,6 +8,13 @@ from pathlib import Path
 
 import pytest
 import uvicorn
+from hosted_fakes import (
+    FAKE_AUDIENCE,
+    FAKE_IDENTITY_CLIENT_ID,
+    FAKE_IDENTITY_HEADER,
+    FakeAzureMcp,
+    FakeIdentityEndpoint,
+)
 
 from cloud_crawler_appliance.api import create_app
 from cloud_crawler_appliance.config import Settings
@@ -92,3 +99,58 @@ def recorded_http_server(quiet_env):
     """The appliance with the recorded Azure MCP host, so `collection_run_azure` exists."""
     env = {**quiet_env, "CC_AZMCP_MODE": "recorded", "CC_AZMCP_RECORDINGS": str(RECORDINGS)}
     yield from serve(create_app(Settings.from_env(env), env=env))
+
+
+# The hosted Azure MCP connection (ADR 0008): fixtures over the in-process fakes in `hosted_fakes.py`.
+
+
+@pytest.fixture
+def fake_azmcp() -> FakeAzureMcp:
+    return FakeAzureMcp()
+
+
+@pytest.fixture
+def fake_identity() -> FakeIdentityEndpoint:
+    return FakeIdentityEndpoint()
+
+
+@pytest.fixture
+def identity_env() -> dict[str, str]:
+    """What Azure hands a container app that has a managed identity. Both values are made up."""
+    return {"IDENTITY_ENDPOINT": "http://127.0.0.1:1/msi/token", "IDENTITY_HEADER": FAKE_IDENTITY_HEADER}
+
+
+@pytest.fixture
+def http_host(fake_azmcp, fake_identity, identity_env):
+    """`make(**overrides)` builds an `HttpAzureMcpHost` wired to the two fakes, in-process (no socket). The waits
+    between retries are recorded in `make.sleeps` instead of slept."""
+    import httpx2
+
+    from cloud_crawler_appliance.mcp_host.host import HttpAzureMcpHost
+    from cloud_crawler_appliance.mcp_host.identity import ManagedIdentityTokens
+
+    sleeps: list[float] = []
+
+    async def no_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    def make(*, auth: str = "managed-identity", env: dict | None = None, **overrides) -> HttpAzureMcpHost:
+        tokens = None
+        if auth == "managed-identity":
+            tokens = ManagedIdentityTokens(
+                audience=FAKE_AUDIENCE,
+                client_id=FAKE_IDENTITY_CLIENT_ID,
+                env=identity_env if env is None else env,
+                transport=httpx2.MockTransport(fake_identity.handle),
+            )
+        return HttpAzureMcpHost(
+            overrides.pop("url", "https://hcw-sample-azmcp.example.test/"),
+            auth=auth,
+            tokens=tokens,
+            transport=httpx2.MockTransport(fake_azmcp.handle),
+            sleep=no_sleep,
+            **overrides,
+        )
+
+    make.sleeps = sleeps
+    return make
