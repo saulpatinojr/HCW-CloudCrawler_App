@@ -28,6 +28,25 @@ once, merge one before rebasing the next.
     locale is ever present, and fails if `locale -a` cannot be run.
   - New proof 4b in `scripts/image-proofs.sh`, also made by `ci.yml`'s image job on every pull request: neither a
     `sqlite3` program nor `dpkg-source` is in the image, so the reason for each entry stays true.
+- **Proof 4c now also stops a CP1258 or lower-case `yi_us` locale setting.** Its check of `LANG`, `LC_ALL` and
+  `LC_CTYPE` matched only `yi_US` and CP1255, although its `locale -a` check already covered CP1258 and any letter case.
+  Both copies (`ci.yml`'s image job and `scripts/image-proofs.sh`) now match `yi_US`, CP1255 and CP1258 in any letter
+  case, so the register entry for CVE-2026-146838 says what the check really does. New tests run the check itself
+  against a stand-in `locale` for each case, and show that the old pattern let three of them through.
+
+### Added
+
+- **A weekly reminder before an accepted-risk entry is due.** The new workflow `.github/workflows/register-expiry.yml`
+  reads `.trivyignore.yaml` every Monday at 03:41 UTC (and on **Run workflow**). When an entry's review date is within
+  14 days, or already past, it opens one issue labelled `image-scan-register` that lists the entries and says what to
+  do; it never opens a second while one is open. It fails (a red run) if the register is missing, unreadable or empty.
+  An entry passes only with a `YYYY-MM-DD` date and a `CVE-` or `GHSA-` id, so nothing else from the file reaches
+  the issue, and the issue says to close it in the pull request that removes the entries or moves their dates.
+  It uses only the built-in `GITHUB_TOKEN` (read the code, write issues), so no new credential is involved. GitHub
+  turns off a public repository's scheduled workflows after 60 days with no activity, so the register test failing on
+  pull requests stays the second safety net. `tests/unit/test_register_expiry.py` pins the file and runs its script
+  against the real register and made-up ones with the real `yq` (mikefarah's, as on GitHub's runners), and proves that
+  the expression `.expired_at + " " + .id` fails there because `yq` reads the unquoted date as a timestamp.
 
 ## [0.2.0] - 2026-12-18
 

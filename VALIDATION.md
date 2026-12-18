@@ -942,6 +942,33 @@ metadata that `liblastlog2-2` depends on it and the essential `util-linux` depen
 refuse the purge and the build would fail. Both findings are therefore accepted instead, each guarded by proof 4b.
 Debian's file list for dpkg in trixie has no `dpkg-source` (it comes with `dpkg-dev`).
 
+## Ran for the CP1258 locale check and the register reminder (2026-12-18)
+
+Proof 4c's check of the locale settings (`LANG`, `LC_ALL`, `LC_CTYPE`) matched only `yi_US` and CP1255, so a setting
+naming CP1258, or `yi_us` in lower case, passed although the `locale -a` check and the register entry for
+CVE-2026-146838 cover both. Both copies now use `*[Yy][Ii]_[Uu][Ss]*|*[Cc][Pp]125[58]*`. Ran: the guard program taken
+from each copy, under `sh` with a stand-in `locale`, for ten cases (`tests/unit/test_publish_images.py`); with the old
+pattern put back, eight of those tests and the marker test fail, and a separate test shows the old pattern let
+`LANG=vi_VN.CP1258`, `LC_ALL=yi_us` and `LC_CTYPE=vi_VN.cp1258` through.
+
+The new `.github/workflows/register-expiry.yml` was checked by `actionlint` and `zizmor --offline`, and by
+`tests/unit/test_register_expiry.py`, which reads the file as text and runs its one bash step against the real register
+and made-up ones, with the real `yq` and stand-in `gh` and `date` programs. Those run tests are skipped only where the
+`yq` on the path is not mikefarah's (`yq --version` does not say so; checked with a stand-in that says otherwise: 21
+skipped). They ran with mikefarah's `yq` v4.55.1, the release on GitHub's `ubuntu-26.04` runner image. That found a
+real defect in the first draft: mikefarah's `yq` reads `2027-01-23` as a date and treats `+ " "` as adding a duration,
+so the filter `.expired_at + " " + .id` failed; the step uses `"\(.expired_at) \(.id)"`, and a test runs the old form
+on purpose against the real register to show it still fails. mikefarah's `yq` also prints one blank line for an empty
+list, which the step drops. A review then brought the copies in the sibling repositories into one shape: the job runs
+on `ubuntu-26.04`, an entry passes only with a `YYYY-MM-DD` date and a `CVE-`/`GHSA-` id, and the issue says how it
+is closed. Each static check and each run check was broken on purpose once to see its test fail (the mutation tests in
+the same file); five more breaks, each undone, also turned tests red: the old `+` form (12 tests), the id check
+loosened (3), the date check loosened (1), the issue's closing sentence removed (1) and the runner set to
+`ubuntu-24.04` (2). `uv run pytest -q --cov=packages --cov=src`: 3258 passed, coverage 98%. **Not run:** the workflow on
+GitHub (the first Monday run, or **Run workflow** after the merge, is the check); that the `ubuntu-26.04` runner image
+has `yq` on its path (the run fails at once with "yq could not read" if it does not); and the real `gh label create`,
+`gh issue list` and `gh issue create` answers.
+
 ## Ran for the glibc finding (2026-12-18)
 
 After the merge of the two findings above, the `publish-images.yml` dry run on `main` (run 50315776231, commit

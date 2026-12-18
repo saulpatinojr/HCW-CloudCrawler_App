@@ -25,6 +25,7 @@ EXPECTED = {
     "pages.yml",
     "publish-core.yml",
     "publish-images.yml",
+    "register-expiry.yml",
     "rehearse-self-merging-pr.yml",
     "repository-admin.yml",
     "security.yml",
@@ -84,8 +85,9 @@ def test_runner_and_default_permissions(name):
     assert not re.search(r"(?m)^[^#\n]*(ubuntu-latest|pull_request_target)", body)  # comments may name them
     assert set(re.findall(r"(?m)^\s*runs-on:\s*(\S+)", body)) <= {"ubuntu-26.04"}
     head = body.partition("\njobs:\n")[0]
-    assert re.search(r"(?m)^permissions:\n  contents: read$", head), (
-        f"{name}: top-level permissions are not contents: read"
+    # `permissions: {}` (nothing at all, each job asks for its own) is stricter and also accepted.
+    assert re.search(r"(?m)^permissions:(\n  contents: read| \{\})$", head), (
+        f"{name}: top-level permissions are not contents: read or empty"
     )
     assert "persist-credentials: true" not in body
 

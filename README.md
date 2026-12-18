@@ -1096,7 +1096,9 @@ the required checks: a vulnerability published tomorrow must not block an unrela
   decision by the owner: add an entry, or act.
 - **`.trivyignore.yaml` is the accepted-risk file.** Each entry has an id, a reason, an owner and an expiry date
   (at most 180 days ahead). When the date passes, Trivy stops hiding the finding and `tests/unit/test_image_scan.py` fails
-  until someone reads the entry again, then renews or removes it. Its header records the first scan (2026-10-25): 164
+  until someone reads the entry again, then renews or removes it. Two weeks before that, the weekly
+  `.github/workflows/register-expiry.yml` (Mondays 03:41 UTC) opens one issue labelled `image-scan-register` listing
+  the entries that are due, so the date does not arrive unannounced. Its header records the first scan (2026-10-25): 164
   findings in the Debian packages, none with a fix; 44 of them HIGH, which are 8 distinct vulnerabilities, all accepted
   for now with a reason; none CRITICAL; nothing in the Python packages.
 

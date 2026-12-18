@@ -8,6 +8,7 @@
 #   owner       the GitHub user who answers for the decision
 #   expired_at  the date the decision stops holding (YYYY-MM-DD, at most 180 days ahead); Trivy stops hiding the
 #               finding on that date, and the same test fails on every pull request until someone re-reads the entry
+#               (.github/workflows/register-expiry.yml opens an issue each Monday once an entry is 14 days or less away)
 #
 # How to renew or remove an entry: re-run `bash scripts/scan-image.sh`. If a fixed package exists now, delete the entry
 # and rebuild the image. If not, check that the statement is still true, move expired_at forward (never more than 180
