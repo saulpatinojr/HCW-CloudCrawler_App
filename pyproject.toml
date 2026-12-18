@@ -1,6 +1,6 @@
 [project]
 name = "cloud-crawler-appliance"
-version = "0.1.1"
+version = "0.2.0"
 description = "Hybrid Cloud Works Cloud Crawler, App edition: an evidence ledger, architecture decision records, deterministic drift detection and review proposals over Azure MCP Server 3.0."
 readme = "README.md"
 license = "MIT"

@@ -186,7 +186,7 @@ wheels = [
 
 [[package]]
 name = "cloud-crawler-appliance"
-version = "0.1.1"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "cloud-crawler-core" },
@@ -233,7 +233,7 @@ docs = [{ name = "markdown-it-py", specifier = "==4.3.0" }]
 
 [[package]]
 name = "cloud-crawler-core"
-version = "0.1.1"
+version = "0.2.0"
 source = { editable = "packages/cloud-crawler-core" }
 dependencies = [
     { name = "pydantic" },

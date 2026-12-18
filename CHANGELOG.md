@@ -11,6 +11,23 @@ once, merge one before rebasing the next.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
+Release 0.2.0 of the engine `cloud-crawler-core` and of the App edition. It holds everything merged since
+`v0.1.1`. The version moves from 0.1 to 0.2 because of one new feature, the hosted run
+([ADR 0008](docs/adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md)): the App can call an Azure MCP
+Server 3.0.0 that runs in its own container, over HTTP, signed in with a managed identity (an identity Azure gives
+the running program, so no password is stored); a workflow can publish the appliance image; and Terraform code
+describes the deployment to Azure. The hosted connection is off by default, image publishing stays switched off
+until the owner turns it on, and nothing was deployed.
+
+In short, for someone who uses the engine wheel: the engine's code is the same as in 0.1.1 (one comment changed).
+What differs is the package around it: it now needs Python 3.15.2 or later, the wheel and the source archive carry
+the MIT licence text, and the release has a fourth file, `cloud_crawler_core-0.2.0.intoto.jsonl` (the provenance
+file: signed proof of which workflow, tag and commit built the wheel). The image's base is
+`python:3.15.3-slim-trixie`. The entries below were written as each change merged, so "the next release" in them
+means this one.
+
 ### Added
 
 - **The appliance image can now be published, and the code that deploys it to Azure exists. Both are built and
