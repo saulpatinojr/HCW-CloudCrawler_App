@@ -300,9 +300,11 @@ def test_a_person_without_the_role_is_stopped_before_any_tool_runs(jwks, signer,
 # --------------------------------------------------------------------------- the settings file and the docs
 
 
-def test_every_new_setting_is_listed_in_env_example_and_the_readme_and_the_adr():
+def test_every_new_setting_is_listed_in_env_example_and_the_readme():
+    # ADR 0004 moved to the HCW documentation site on 2026-12-20 (decisions/0004 under
+    # https://docs.hybridcloudworks.com/apps/cloud-crawler/), so only the files kept here are read.
     for name in (OPEN, "CC_AUTH_REQUIRED_ROLES"):
-        for path in (".env.example", "README.md", "docs/adr/0004-entra-token-validation-on-api-and-mcp.md"):
+        for path in (".env.example", "README.md"):
             assert name in (ROOT / path).read_text(encoding="utf-8"), f"{name} is missing from {path}"
     example = (ROOT / ".env.example").read_text(encoding="utf-8")
     assert re.search(rf"^{OPEN}=\s*$", example, re.MULTILINE)  # never shipped as true

@@ -67,4 +67,3 @@ crash.log
 .coverage.*
 coverage.xml
 htmlcov/
-_site/

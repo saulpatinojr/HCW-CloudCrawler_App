@@ -2,7 +2,8 @@
 # credential, no network, no directory and no subscription is touched, so `terraform test` is safe to run anywhere
 # (CI runs it without any sign-in). `override_during = plan` gives the mocked resources their placeholder ids while
 # planning, so the settings built from them can be compared (it needs Terraform 1.11 or later). What these runs prove is what the configuration says at plan time. They do not
-# prove how Azure, Entra or either container behaves; the owner's first deployment does (docs/deploy-to-azure.md).
+# prove how Azure, Entra or either container behaves; the owner's first deployment does
+# (https://docs.hybridcloudworks.com/apps/cloud-crawler/deploy-to-azure/).
 
 mock_provider "azurerm" {
   mock_resource "azurerm_user_assigned_identity" {

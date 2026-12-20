@@ -20,12 +20,12 @@ and agents follow the same rules. `README.md` is the overview.
 
 | Path | What |
 | --- | --- |
-| `packages/cloud-crawler-core/` | The engine: models, detectors, drift, ledger, redaction. It moves downstream **unchanged** to the AddOn repository ([ADR 0002](docs/adr/0002-engine-moves-downstream-unchanged.md)). |
+| `packages/cloud-crawler-core/` | The engine: models, detectors, drift, ledger, redaction. It moves downstream **unchanged** to the AddOn repository ([ADR 0002](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0002-engine-moves-downstream-unchanged/)). |
 | `src/cloud_crawler_appliance/` | The appliance: edition guard, settings, logging, Entra sign-in, MCP server, HTTP API, Azure MCP host. |
 | `tests/` | Unit, security, acceptance and contract suites (the engine also has tests under its own folder). |
 | `infrastructure/docker/` | The appliance image and its pinned base image. |
 | `.github/workflows/` | CI, security scans, the weekly image scan, CodeQL, dependency review and the release workflows. |
-| `docs/adr/` | Decision records. Copy `docs/adr/template.md`; the next number is 0009. |
+| (no `docs/` folder) | The guides and the decision records are on the [HCW documentation site](https://docs.hybridcloudworks.com/apps/cloud-crawler/), written in the website repository. A new decision record copies the [template](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/template/); the next number is 0009. `scripts/check-docs-governance.py` refuses Markdown outside the short list in `CLAUDE.md`. |
 
 ## Set up and check your change
 
@@ -59,7 +59,7 @@ Say in your pull request which of these you ran and what each result proves. Do 
 
 ## Rules that are easy to get wrong
 
-- **Azure MCP Server stays at 3.0.0** ([ADR 0001](docs/adr/0001-pin-azure-mcp-server-3-0-0.md)). The file
+- **Azure MCP Server stays at 3.0.0** ([ADR 0001](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0001-pin-azure-mcp-server-3-0-0/)). The file
   `tests/contract/snapshots/azmcp-3.0.0-tools.json` is the contract; regenerate it only with `CC_UPDATE_SNAPSHOT=1`,
   locally, in a reviewed change that says why. Never substitute a 4.x beta.
 - **Never weaken** the startup refusal when a client secret or password is in the environment, the content-free log
@@ -71,7 +71,7 @@ Say in your pull request which of these you ran and what each result proves. Do 
 - **Dependencies are locked.** After you change `pyproject.toml`, run `uv lock` (or `make lock`, which also rewrites
   `requirements.lock.txt`, the hash-pinned set the image installs) and commit both files. Never edit them by hand.
   On Dependabot's own pull requests `.github/workflows/dependabot-lockfiles.yml` does the export for you once the
-  HCW Main Admin GitHub App is set up here ([ADR 0006](docs/adr/0006-dependabot-pull-requests-regenerate-the-lockfile-export.md)); if
+  HCW Main Admin GitHub App is set up here ([ADR 0006](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0006-dependabot-pull-requests-regenerate-the-lockfile-export/)); if
   such a pull request falls behind `main`, comment `@dependabot recreate` on it rather than fixing it by hand.
 - **Workflows:** every `uses:` is a full commit SHA with the version in a trailing comment, every runner is
   `ubuntu-26.04`, and every workflow starts with `permissions: contents: read`. `tests/unit/test_workflows.py` pins the

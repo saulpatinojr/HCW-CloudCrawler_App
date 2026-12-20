@@ -20,8 +20,17 @@ which adopts the engine from here unchanged.
 
 The design this repository implements is the owner-approved proposal
 *Azure Architecture MCP Appliance on Azure MCP Server 3.0* in the website
-repository (`docs/architecture/azure-architecture-mcp-appliance.md`). Its
-decisions that bind this repository are recorded as ADRs in `docs/adr/`.
+repository, published as
+[Azure Architecture MCP Appliance on Azure MCP Server 3.0](https://docs.hybridcloudworks.com/architecture/azure-architecture-mcp-appliance/).
+Its decisions that bind this repository are recorded as decision records (ADRs) in the
+[decision log](https://docs.hybridcloudworks.com/apps/cloud-crawler/decision-log/) on the HCW documentation site.
+
+**The long-form documentation is on the HCW documentation site**, at
+[docs.hybridcloudworks.com/apps/cloud-crawler](https://docs.hybridcloudworks.com/apps/cloud-crawler/): the product
+overview, architecture, security overview, known limitations, quick start, installation, configuration, deployment,
+Deploy to Azure, operations, testing, troubleshooting and the decision records. It is written in the `docs/` folder of
+the website repository, [HCW-HybridCloudWorks](https://github.com/saulpatinojr/HCW-HybridCloudWorks). This repository
+has no `docs/` folder and no wiki (owner decision 2026-12-20; see "Where the documentation lives" below).
 
 ## What it does
 
@@ -43,7 +52,7 @@ separate Azure MCP Server over HTTP and sign in to it with a managed identity
 (an identity Azure gives to a running resource, with no password or key);
 that connection exists in the code, is off by default and has **not yet been
 run against a real managed identity**
-([ADR 0008](docs/adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md),
+([ADR 0008](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0008-hosted-run-on-container-apps-with-azure-mcp-over-http/),
 "Connecting to a hosted Azure MCP Server" below). Forwarding a person's own
 token through Azure MCP's on-behalf-of flow is not built.
 The AddOn edition cannot reach Azure at all (ADR 0003).
@@ -74,7 +83,7 @@ further down. What exists today:
   contradiction and review models, canonical hashing and redaction;
 - the Azure Resource Graph export normaliser (JSON array export);
 - the Terraform normalisers: a state file (version 4) or a plan (`terraform show -json`) becomes the same resource rows through
-  a table of azurerm types, and whatever Terraform cannot say stays `unknown` ([ADR 0005](docs/adr/0005-terraform-evidence-is-read-through-a-provider-type-table.md));
+  a table of azurerm types, and whatever Terraform cannot say stays `unknown` ([ADR 0005](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0005-terraform-evidence-is-read-through-a-provider-type-table/));
 - the Azure MCP host (`src/cloud_crawler_appliance/mcp_host`): Azure MCP
   Server 3.0.0 as a child process over stdio (the development model, the
   developer's own credential chain, nothing held by the appliance), a
@@ -121,7 +130,7 @@ Also today: optional Microsoft Entra sign-in on `/api` and `/mcp` (ADR 0004, off
 default; see "Signing in with Microsoft Entra" below).
 
 Also today, off by default: **the hosted connection** (`CC_AZMCP_MODE=http`,
-[ADR 0008](docs/adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md)).
+[ADR 0008](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0008-hosted-run-on-container-apps-with-azure-mcp-over-http/)).
 The appliance can call an Azure MCP Server 3.0.0 that runs in its own
 container, over HTTP, and sign in to it with its own managed identity. It is
 tested against a fake server and a fake identity on this computer, and the
@@ -137,7 +146,7 @@ pushed; it stays switched off until the owner does the steps under
 "Releasing the image" below. A Terraform folder,
 `infrastructure/terraform/appliance-azure/`, describes the two container apps,
 their two managed identities and the read-only access the hosted connection
-needs ([Deploy to Azure](docs/deploy-to-azure.md)). **No image has been
+needs ([Deploy to Azure](https://docs.hybridcloudworks.com/apps/cloud-crawler/deploy-to-azure/)). **No image has been
 published, nothing has been deployed, and no call to Azure or Docker Hub was
 made:** the workflow's files and the Terraform were checked on a computer and
 in tests only.
@@ -200,7 +209,7 @@ uv run pytest tests/contract -q -m azmcp
 ## Connecting to a hosted Azure MCP Server
 
 This is the hosted connection of
-[ADR 0008](docs/adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md): the appliance calls an Azure MCP
+[ADR 0008](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0008-hosted-run-on-container-apps-with-azure-mcp-over-http/): the appliance calls an Azure MCP
 Server 3.0.0 that runs somewhere else (in its own container), over HTTP, instead of starting one as a child process.
 It is **off by default**, and it changes nothing for the other modes.
 
@@ -209,7 +218,7 @@ identity, and the real Azure MCP Server 3.0.0 answers it over HTTP on this compu
 `tools/list` only). It has **not** been exercised against a real managed identity: no token was ever asked from
 Azure, no call to Azure was made, and the container image was never run. The workflow that publishes the image
 ("Releasing the image" below) and the deployment code that would run it in Azure
-([Deploy to Azure](docs/deploy-to-azure.md)) now exist, but no image has been published and nothing has been
+([Deploy to Azure](https://docs.hybridcloudworks.com/apps/cloud-crawler/deploy-to-azure/)) now exist, but no image has been published and nothing has been
 deployed, so today there is still nowhere hosted to switch this on. [VALIDATION.md](VALIDATION.md) has the detail.
 
 **How it signs in, and what it holds.** A managed identity is an identity Azure gives to a running resource, with no
@@ -280,7 +289,7 @@ tool twice. A call that timed out or lost its connection may already have been r
 **Interim note: with sign-in off, which is the default, nobody is asked who they are.** Anyone who can reach the
 port can read evidence and accept decisions as if they were a trusted person. Run the appliance only on a trusted lab
 network until you turn sign-in on. Turning it on is a decision recorded in
-[ADR 0004](docs/adr/0004-entra-token-validation-on-api-and-mcp.md). The defaults described here are decided, not open
+[ADR 0004](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0004-entra-token-validation-on-api-and-mcp/). The defaults described here are decided, not open
 (the owner's answers of 2026-10-25 and the amendment of 2026-10-26 are in that ADR): sign-in stays off by default on
 this machine, and the appliance refuses to start without it on any other network address unless you opt out on purpose.
 
@@ -813,7 +822,7 @@ can never be repaired in place, only superseded by `0.2.1`.
 The appliance image is the packaged copy of this program that a hosting service can run. It is published to Docker
 Hub (a public registry of images) as `docker.io/hybridcloudworks/img-cc-appliance-app` by the workflow
 `.github/workflows/publish-images.yml`
-([ADR 0008](docs/adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md), decision 5).
+([ADR 0008](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0008-hosted-run-on-container-apps-with-azure-mcp-over-http/), decision 5).
 
 > **Status: built, never used.** No image has been published. The workflow has never run on GitHub, and Docker was
 > not available where it was written, so the image was not even built there. Everything below describes what the
@@ -946,7 +955,7 @@ Do step 1 before step 2: in the ruleset the repository is chosen from a list, no
 7. **Check the result.** On [the workflow's Actions page](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/workflows/publish-images.yml)
    the run for the tag is green and its summary has a heading "Published image" with one line of the form
    `docker.io/hybridcloudworks/img-cc-appliance-app@sha256:` followed by 64 characters. That whole line is the value
-   the deployment needs ([Deploy to Azure](docs/deploy-to-azure.md)). The summary also prints a `cosign verify`
+   the deployment needs ([Deploy to Azure](https://docs.hybridcloudworks.com/apps/cloud-crawler/deploy-to-azure/)). The summary also prints a `cosign verify`
    command; pasted into a window that has [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3
    or later, it ends with a list of checks that were made, and an error means the image is not the one this
    workflow signed. **Not run:** no image exists yet, so that command has never been tried.
@@ -1014,11 +1023,13 @@ samples/                       fictional Resource Graph exports, decisions and r
 infrastructure/docker/         the hardened Dockerfile, the pinned base image and the pinned Azure MCP Server image
 infrastructure/terraform/      appliance-azure: the deployment code for Azure Container Apps (planned and tested, never applied here)
 scripts/                       the lockfile check, the release version guard, the pre-tag check, the release publisher, the release wheel verifier, the image scan,
-                               the image proofs, the image signing and verifying scripts and the documentation site builder
-.github/workflows/             ci, security, image-scan, codeql, dependency-review, pages (the documentation site), publish-core (the engine release),
+                               the image proofs, the image signing and verifying scripts and the documentation governance check
+.github/workflows/             ci, security, image-scan, codeql, dependency-review, publish-core (the engine release),
                                publish-images (the image release), repository-admin
-docs/adr/                      this edition's decisions
 ```
+
+There is no `docs/` folder: the guide pages and this edition's decision records are on the
+[HCW documentation site](https://docs.hybridcloudworks.com/apps/cloud-crawler/).
 
 ## Rules that do not bend
 
@@ -1113,34 +1124,41 @@ socket), prints a summary and removes everything it created. Trivy is pinned by 
 [GHSA-69fq-xp46-6x23](https://github.com/advisories/GHSA-69fq-xp46-6x23)). Docs:
 [Trivy](https://trivy.dev/latest/docs/), [ignoring findings](https://trivy.dev/latest/docs/configuration/filtering/).
 
-## The documentation site
+## Where the documentation lives
 
-The pages you are reading can also be published as a small website with GitHub Pages. The site is rendered from the
-files in this repository (this README, `VALIDATION.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `.github/SECURITY.md` and
-`docs/adr/`), so there is no second copy to keep up to date, and its menu points at sections of this page. To build it
-yourself and check every link, in bash or PowerShell, from the repository root:
+The owner decided on 2026-12-20 that this repository keeps no wiki and no documentation folder: "the wiki does not
+exist anymore and /docs should not [be] documentation". Long-form documentation (guides, runbooks, architecture and
+decision records) is on the HCW documentation site,
+[docs.hybridcloudworks.com/apps/cloud-crawler](https://docs.hybridcloudworks.com/apps/cloud-crawler/), and is written in
+the `docs/apps/cloud-crawler/` folder of the website repository,
+[HCW-HybridCloudWorks](https://github.com/saulpatinojr/HCW-HybridCloudWorks). A new decision record is written there
+too (copy the [template](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/template/); the next number
+is 0009).
+
+This repository keeps only the Markdown that belongs with the code: this README, `CHANGELOG.md`, `VALIDATION.md`,
+`CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `CLAUDE.md`, the files GitHub reads from `.github/`, and the short READMEs of
+`infrastructure/`, `samples/` and the engine package (the engine's wheel metadata needs its README).
+`scripts/check-docs-governance.py` enforces that list and checks that every relative link in those files points at a
+file that exists; `tests/unit/test_docs_governance.py` runs it in the `test` job. To run it yourself, in bash or
+PowerShell, from the repository root:
 
 ```bash
-uv sync --locked --only-group docs
-uv run --locked --only-group docs python scripts/build-pages.py
+uv run python scripts/check-docs-governance.py
 ```
 
-You should see `built 10 pages in _site; every internal link and fragment resolves`; open `_site/index.html` in a browser.
-The workflow `.github/workflows/pages.yml` runs the same build on every pull request that changes those files. It publishes
-only after the owner turns Pages on, which makes the rendered text public (the repository itself is already public):
+You should see `docs governance: no docs/ folder, no Markdown outside the allowed list, every relative link resolves`.
 
-1. Run `gh api -X POST repos/saulpatinojr/HCW-CloudCrawler_App/pages -f build_type=workflow` (or choose **GitHub Actions**
-   as the source under [Settings, Pages](https://github.com/saulpatinojr/HCW-CloudCrawler_App/settings/pages)).
-2. Run `gh variable set PAGES_ENABLED --body true --repo saulpatinojr/HCW-CloudCrawler_App`.
-3. Under Actions, choose **pages**, **Run workflow**, branch `main`. The run's `deploy` job prints the site address.
-
-Docs: [Using custom workflows with GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
+The GitHub Pages site this repository used to build from the same files (`pages.yml`, `scripts/build-pages.py`) was
+retired in the same change, so there is one place to read the documentation. Pages is still turned on in the
+repository settings, so its last copy stays online until the owner turns it off at
+https://github.com/saulpatinojr/HCW-CloudCrawler_App/settings/pages.
 
 ## Repository standards
 
 This repository carries `CONTRIBUTING.md` (how a change gets into `main`), `CODE_OF_CONDUCT.md`, `CHANGELOG.md`,
 `.github/SECURITY.md`, `.github/CODEOWNERS`, the pull request template and the issue forms (bug report, feature request,
-decision record, work item), CodeQL, dependency review, Dependabot and Qlty configuration, and `docs/adr/`.
+decision record, work item), CodeQL, dependency review, Dependabot and Qlty configuration. Its decision records are on
+the [HCW documentation site](https://docs.hybridcloudworks.com/apps/cloud-crawler/decision-log/).
 Pull requests open ready for review and follow the pull request template in `.github/`; `CHANGELOG.md` is updated in the same
 pull request as the change.
 

@@ -978,3 +978,25 @@ CVE-2026-146838 in `libc6` and `libc-bin` 2.41-12+deb13u6. Debian's security tra
 `yi_US` locale. Accepted in `.trivyignore.yaml`, guarded by proof 4c. **Not run here:** proof 4c against a real image
 (no Docker service in this environment); the pull request's `image` job and the next dry run make it.
 
+
+## Ran for the move of the documentation to the HCW documentation site (2026-12-20)
+
+Run on 2026-12-20 on the branch `claude/determined-ritchie-mj5zhs`, from `main` at `618f560`, on Linux with CPython
+3.15.3 and uv 0.13.8 (the version the workflows install). The change deletes `docs/` (the guide pages and the
+decision records moved to https://docs.hybridcloudworks.com/apps/cloud-crawler/, written in the website repository),
+retires the GitHub Pages build and adds `scripts/check-docs-governance.py`. Nothing reached Azure.
+
+| Check | Ran | Command | Result |
+| --- | --- | --- | --- |
+| Lint | yes | `uv run ruff check .` | `All checks passed!` |
+| Format | yes | `uv run ruff format --check .` | `107 files already formatted` |
+| Lock files | yes | `uv lock` (uv 0.13.8, after removing the `docs` group), then `bash scripts/check-lockfiles.sh` | `uv.lock` lost the `docs` group's four lines and nothing else; `lockfile export matches uv.lock` |
+| Tests and coverage | yes | `uv run pytest -q --cov=packages --cov=src` | `3208 passed, 21 skipped, 3 deselected`; total coverage 98.47% (gate 96%). The skips are the tests that need mikefarah's `yq` |
+| Documentation governance | yes | `uv run python scripts/check-docs-governance.py` | `docs governance: no docs/ folder, no Markdown outside the allowed list, every relative link resolves` |
+| The site pages build | yes, in the website repository | `mkdocs build --strict` with the new `apps/cloud-crawler/` pages in the menu | Built with no warning. Run on a copy of the website's `docs/` folder without another session's unfinished pages, which were being written at the same time |
+| Contract test, image build, Terraform | no | | Not touched by this change |
+
+GitHub Pages is still turned on for this repository: checked on 2026-12-20 through the REST API (`has_pages` is
+`true`, and the `github-pages` environment's newest deployment is from 2026-12-18, from `main`). Nothing rebuilds it
+after this change, so the last published copy stays online, going stale, until the owner turns Pages off at
+https://github.com/saulpatinojr/HCW-CloudCrawler_App/settings/pages (a cloud session cannot change that setting).

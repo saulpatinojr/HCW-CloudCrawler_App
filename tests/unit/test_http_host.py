@@ -778,14 +778,17 @@ def test_every_hosted_setting_and_error_code_is_written_down_where_a_person_look
         "CC_AZMCP_CONNECT_TIMEOUT_SECONDS",
         "CC_AZMCP_READ_TIMEOUT_SECONDS",
     ]
-    for name in (".env.example", "README.md", "docs/configuration.md"):
+    # The guide pages (Configuration, Troubleshooting, Known limitations, Operations) moved to the HCW documentation
+    # site on 2026-12-20 (https://docs.hybridcloudworks.com/apps/cloud-crawler/), written in the website repository,
+    # so this test reads only the files that stay here. A change that makes a site page wrong updates it in a website
+    # pull request (CLAUDE.md, "Documentation model").
+    for name in (".env.example", "README.md"):
         text = (root / name).read_text(encoding="utf-8")
         assert [s for s in settings if s not in text] == [], name
-    for name in ("README.md", "docs/troubleshooting.md"):
-        text = (root / name).read_text(encoding="utf-8")
-        assert [code for code in RUN_FAILURE_TEXT if f"`{code}`" not in text] == [], name
+    text = (root / "README.md").read_text(encoding="utf-8")
+    assert [code for code in RUN_FAILURE_TEXT if f"`{code}`" not in text] == [], "README.md"
+    assert "http-managed-identity" in text, "README.md"
     # what has not been run is said wherever the hosted mode is described
-    for name in ("README.md", "docs/configuration.md", "docs/known-limitations.md", "VALIDATION.md"):
+    for name in ("README.md", "VALIDATION.md"):
         text = " ".join((root / name).read_text(encoding="utf-8").split())
         assert "real managed identity" in text, name
-    assert "http-managed-identity" in (root / "docs/operations.md").read_text(encoding="utf-8")

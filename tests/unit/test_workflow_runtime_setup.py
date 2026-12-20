@@ -280,7 +280,7 @@ RUNNER_DEFAULT_ALLOWED: dict[str, str] = {}
 # Steps that start a runtime through a script or program they run, which the command check cannot see in the `run:`
 # text. Each counts as running that runtime, so its set-up step must come first. Same keys, each with a reason. Read on
 # 2026-11-14: every other script a workflow step here calls starts no runtime the command check cannot see. The Python
-# scripts (check-release-version.py, build-pages.py, verify-core-wheel.py, release-publish.py, check_uv_pins.py) are run
+# scripts (check-release-version.py, verify-core-wheel.py, release-publish.py, check_uv_pins.py) are run
 # with `python` or `uv run python`, which the check reads, and start only git or gh (check_uv_pins.py starts nothing);
 # scripts/check-versions.sh runs sed and awk only; scripts/scan-image.sh runs Trivy in a container; the composite action
 # .github/actions/self-merging-pr runs gh only; and the `test` job's pytest leaves out the `azmcp` tests
