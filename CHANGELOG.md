@@ -65,9 +65,9 @@ once, merge one before rebasing the next.
     they were written: they say where the file was at the time.
   - *The GitHub Pages site is retired*: `.github/workflows/pages.yml`, `scripts/build-pages.py`,
     `tests/unit/test_build_pages.py`, the `docs` dependency group (`markdown-it-py`, still in `uv.lock` because other
-    packages need it) and the `_site` ignore lines are removed, so there is one place to read the documentation. If
-    Pages was ever turned on in the repository settings, the last published copy stays online until Pages is turned
-    off there.
+    packages need it) and the `_site` ignore lines are removed, so there is one place to read the documentation. Pages
+    is still turned on in the repository settings (checked 2026-12-20), so the last published copy stays online,
+    going stale, until the owner turns Pages off at https://github.com/saulpatinojr/HCW-CloudCrawler_App/settings/pages.
   - *A new check refuses documentation here*: `scripts/check-docs-governance.py` fails on any file under `docs/`, on
     Markdown outside the short list in `CLAUDE.md` ("Documentation model"), and on a relative link in those files that
     points at nothing. `tests/unit/test_docs_governance.py` runs it on the repository in the `test` job and proves each

@@ -73,7 +73,7 @@ def check(root: Path) -> list[str]:
     problems: list[str] = []
     allowed_present: list[str] = []
     for rel in files(root):
-        if rel.split("/", 1)[0] == "docs":
+        if rel.split("/", 1)[0].lower() == "docs":
             problems.append(
                 f"{rel}: this repository has no docs/ folder; documentation goes on the documentation site "
                 f"({DOCS_SITE}), written in the website repository's docs/apps/cloud-crawler/ folder"
@@ -112,9 +112,7 @@ def main(argv: list[str]) -> int:
     for problem in problems:
         print(f"ERROR: {problem}", file=sys.stderr)
     if not problems:
-        print(
-            f"docs governance: {len(ALLOWED)} allowed Markdown files, no stray Markdown, every relative link resolves"
-        )
+        print("docs governance: no docs/ folder, no Markdown outside the allowed list, every relative link resolves")
     return 1 if problems else 0
 
 

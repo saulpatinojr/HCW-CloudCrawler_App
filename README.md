@@ -1146,10 +1146,12 @@ PowerShell, from the repository root:
 uv run python scripts/check-docs-governance.py
 ```
 
-You should see `docs governance: ... allowed Markdown files, no stray Markdown, every relative link resolves`.
+You should see `docs governance: no docs/ folder, no Markdown outside the allowed list, every relative link resolves`.
 
 The GitHub Pages site this repository used to build from the same files (`pages.yml`, `scripts/build-pages.py`) was
-retired in the same change, so there is one place to read the documentation.
+retired in the same change, so there is one place to read the documentation. Pages is still turned on in the
+repository settings, so its last copy stays online until the owner turns it off at
+https://github.com/saulpatinojr/HCW-CloudCrawler_App/settings/pages.
 
 ## Repository standards
 
