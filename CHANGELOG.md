@@ -48,11 +48,43 @@ once, merge one before rebasing the next.
   against the real register and made-up ones with the real `yq` (mikefarah's, as on GitHub's runners), and proves that
   the expression `.expired_at + " " + .id` fails there because `yq` reads the unquoted date as a timestamp.
 
+### Changed
+
+- **The documentation moved to the HCW documentation site, and this repository keeps no `docs/` folder** (owner
+  decision 2026-12-20: "the wiki does not exist anymore and /docs should not [be] documentation"). The twelve guide
+  pages (product overview, architecture, security, known limitations, quick start, installation, configuration,
+  deployment, Deploy to Azure, operations, testing, troubleshooting) and the eight decision records with their template
+  are now at [docs.hybridcloudworks.com/apps/cloud-crawler](https://docs.hybridcloudworks.com/apps/cloud-crawler/),
+  written in the `docs/apps/cloud-crawler/` folder of the website repository, with a decision log of the owner's
+  decisions. Their text moved unchanged apart from the links, and from the Testing and Troubleshooting pages losing
+  the documentation-site build step described next. New decision records are written there (next number 0009). What
+  changed here:
+  - *`docs/` is gone* (22 files). Every link to it in `README.md`, `CHANGELOG.md`, `VALIDATION.md`,
+    `CONTRIBUTING.md`, `infrastructure/README.md`, `NOTICE`, the pull request template, `ci.yml` and the Terraform
+    comments now points at the site page. Older entries below that name a `docs/...` file in code style are left as
+    they were written: they say where the file was at the time.
+  - *The GitHub Pages site is retired*: `.github/workflows/pages.yml`, `scripts/build-pages.py`,
+    `tests/unit/test_build_pages.py`, the `docs` dependency group (`markdown-it-py`, still in `uv.lock` because other
+    packages need it) and the `_site` ignore lines are removed, so there is one place to read the documentation. If
+    Pages was ever turned on in the repository settings, the last published copy stays online until Pages is turned
+    off there.
+  - *A new check refuses documentation here*: `scripts/check-docs-governance.py` fails on any file under `docs/`, on
+    Markdown outside the short list in `CLAUDE.md` ("Documentation model"), and on a relative link in those files that
+    points at nothing. `tests/unit/test_docs_governance.py` runs it on the repository in the `test` job and proves each
+    failure on a made-up tree. The pattern is the Cloud Assessor App's check of the same name.
+  - *Two tests read only the files that stay*: `test_http_host.py` and `test_auth_hardening.py` used to check that
+    settings and error codes were written in `docs/configuration.md`, `docs/troubleshooting.md`,
+    `docs/known-limitations.md`, `docs/operations.md` and ADR 0004. They now check `README.md`, `.env.example` and
+    `VALIDATION.md` only; `CLAUDE.md` says a change that makes a site page wrong updates it in a website pull request.
+  - `CLAUDE.md` gains a "Documentation model" section; `README.md` gains "Where the documentation lives" in place of
+    "The documentation site". Nothing in the engine, the appliance or the image changed, so the AddOn's
+    `docs/whats-new-upstream.md` gets a note only about where the decision records are now.
+
 ## [0.2.0] - 2026-12-18
 
 Release 0.2.0 of the engine `cloud-crawler-core` and of the App edition. It holds everything merged since
 `v0.1.1`. The version moves from 0.1 to 0.2 because of one new feature, the hosted run
-([ADR 0008](docs/adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md)): the App can call an Azure MCP
+([ADR 0008](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0008-hosted-run-on-container-apps-with-azure-mcp-over-http/)): the App can call an Azure MCP
 Server 3.0.0 that runs in its own container, over HTTP, signed in with a managed identity (an identity Azure gives
 the running program, so no password is stored); a workflow can publish the appliance image; and Terraform code
 describes the deployment to Azure. The hosted connection is off by default, image publishing stays switched off
@@ -70,7 +102,7 @@ means this one.
 - **The appliance image can now be published, and the code that deploys it to Azure exists. Both are built and
   neither has been used: no image was published, nothing was deployed, and no call to Azure or Docker Hub was made.**
   This is the second follow-up of
-  [ADR 0008](docs/adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md). Publishing stays switched off
+  [ADR 0008](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0008-hosted-run-on-container-apps-with-azure-mcp-over-http/). Publishing stays switched off
   until the owner does the steps in the README ("Releasing the image").
   - *A new workflow, `publish-images.yml`.* Started by hand it is a dry run: it builds the image, proves it behaves
     as promised, scans it, and stops, with read-only permissions and no login. Only a pushed version tag publishes,
@@ -108,7 +140,7 @@ means this one.
     the app registration the appliance signs in to the Azure MCP container with, which has no password and no
     certificate. The appliance image must be given by its checksum; a tag such as `latest` is refused. Azure MCP
     Server's usage telemetry stays on, as the owner decided on 2026-12-18, with a variable to turn it off. The
-    runbook is [Deploy to Azure](docs/deploy-to-azure.md). Only the owner applies it.
+    runbook is [Deploy to Azure](https://docs.hybridcloudworks.com/apps/cloud-crawler/deploy-to-azure/). Only the owner applies it.
   - *The Azure MCP Server image is recorded.* `infrastructure/docker/versions.env` now holds
     `mcr.microsoft.com/azure-sdk/azure-mcp:3.0.0` and its digest, and `scripts/check-versions.sh` fails when the
     deployment code's default differs from it. The arguments that container is started with are a copy of the list
@@ -125,7 +157,7 @@ means this one.
 
 - **The hosted connection: the App can call an Azure MCP Server that runs somewhere else, under a managed identity
   (`CC_AZMCP_MODE=http`). Off by default, and not yet run against real Azure.** This is the first follow-up of
-  [ADR 0008](docs/adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md), the App's side only. Until now
+  [ADR 0008](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0008-hosted-run-on-container-apps-with-azure-mcp-over-http/), the App's side only. Until now
   the App could reach Azure MCP Server (Microsoft's separate program that reads Azure) only by starting it as a child
   process on a developer's computer. Now it can also call one that runs in its own container, over HTTP.
   - *What is new.* The setting `CC_AZMCP_MODE` takes a fourth value, `http`, beside `off` (still the default),
@@ -179,7 +211,7 @@ means this one.
     `docs/whats-new-upstream.md` needs no entry.
   - Where to read more: the README ("Connecting to a hosted Azure MCP Server"), `docs/configuration.md`,
     `docs/troubleshooting.md` (the five codes), `docs/known-limitations.md` and `.env.example`.
-- **A decision record for running the App hosted, accepted by the owner on 2026-12-18: [ADR 0008](docs/adr/0008-hosted-run-on-container-apps-with-azure-mcp-over-http.md).**
+- **A decision record for running the App hosted, accepted by the owner on 2026-12-18: [ADR 0008](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0008-hosted-run-on-container-apps-with-azure-mcp-over-http/).**
   A decision record writes down a choice and why it was made. On 2026-12-18 the owner decided to build the hosted run
   (the App reaching Azure with no person signed in) and a published appliance image next; this record says how, and
   it changes no code, workflow or infrastructure. The owner accepted it as written on 2026-12-18, with Azure MCP
@@ -655,7 +687,7 @@ means this one.
 ### Security
 
 - **The appliance refuses to start without sign-in on a non-loopback address** (ticket #8, owner decision of 2026-10-26,
-  [ADR 0004](docs/adr/0004-entra-token-validation-on-api-and-mcp.md) amendment). With `CC_AUTH_MODE=off` and
+  [ADR 0004](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0004-entra-token-validation-on-api-and-mcp/) amendment). With `CC_AUTH_MODE=off` and
   `CC_BIND_HOST` anything but a loopback address, the process now exits 3 and names the way out, unless
   `CC_ALLOW_UNAUTHENTICATED_NON_LOOPBACK=true` is set on purpose (lab only; it is refused with sign-in on, and it still
   writes the one `warning` line). The default is unchanged: sign-in off on `127.0.0.1` starts as before. **Behaviour
@@ -717,7 +749,7 @@ means this one.
   by this entry, so there is nothing for the AddOn's `docs/whats-new-upstream.md`.
 - **The engine reads Terraform state and plan evidence** (ticket
   [#54](https://github.com/saulpatinojr/HCW-CloudCrawler_App/issues/54),
-  [ADR 0005](docs/adr/0005-terraform-evidence-is-read-through-a-provider-type-table.md)). The evidence kinds `tf-state`
+  [ADR 0005](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0005-terraform-evidence-is-read-through-a-provider-type-table/)). The evidence kinds `tf-state`
   (a Terraform state file, version 4) and `tf-plan` (the JSON of `terraform show -json`, format 1.x) were accepted since
   0.1.0 but only stored unread, so every claim about a Terraform resource was `unknown`. They are now normalised into the
   same `NormalizedResource` rows the Resource Graph export gives, through a table of 31 azurerm resource types (and a 32nd,
@@ -806,7 +838,7 @@ means this one.
   does not produce, and #65 moved `sse-starlette` in the export alone and left `uv.lock` at 3.5.0. The engine package's
   `pydantic>=2.14,<3` range is unchanged, so nothing reaches the lab edition.
 - **Dependabot Python pull requests no longer need a hand-run `make lock`**
-  ([ADR 0006](docs/adr/0006-dependabot-pull-requests-regenerate-the-lockfile-export.md)). `.github/dependabot.yml`
+  ([ADR 0006](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0006-dependabot-pull-requests-regenerate-the-lockfile-export/)). `.github/dependabot.yml`
   excludes `requirements.lock.txt` from the `uv` entry (`exclude-paths`), so Dependabot edits `pyproject.toml` and
   `uv.lock` only. The new `.github/workflows/dependabot-lockfiles.yml` regenerates the export on Dependabot's own pull
   requests and pushes it with a short-lived, contents-only token of the HCW Main Admin GitHub App (the one the add-ons'
@@ -832,7 +864,7 @@ where a file came from with `gh attestation verify <file> --repo saulpatinojr/HC
 
 ### Security
 
-- Microsoft Entra sign-in for `/api` and `/mcp` (ticket #8, [ADR 0004](docs/adr/0004-entra-token-validation-on-api-and-mcp.md)). With `CC_AUTH_MODE=entra` every route except `GET /api/health` needs a valid Entra access token: RS256 signature against the tenant's signing keys (JWKS, fetched over HTTPS with a timeout and a short cache), `iss` (v2.0 and v1.0 forms), `aud`, `exp` and `nbf` with a declared clock skew, and `tid`. A failure is `401` with `WWW-Authenticate: Bearer` and the usual error shape; unreachable signing keys are `503`. The token and its claims are never logged. The human-only tools (`adr_accept`, `review_decide`, `collection_run_azure`) take the actor from the token's `oid`, need a person's delegated token (scope `access_as_user`, not an app-only token), and refuse a typed `actorId` that differs; `adr_create` records the token as author. New settings: `CC_AUTH_MODE`, `CC_ENTRA_TENANT_ID`, `CC_ENTRA_AUDIENCE`, `CC_ENTRA_HUMAN_SCOPE`, `CC_ENTRA_CLOCK_SKEW_SECONDS`, `CC_ENTRA_JWKS_CACHE_SECONDS`, `CC_BIND_HOST` (all in `.env.example`). The default is still `off`: a lab-only warning stays in the README. Entra settings with sign-in off, or `entra` without a tenant or audience, stop the start-up. Not tested against a real tenant (`VALIDATION.md`). The engine package is unchanged; the tool schemas make `actorId` optional, which the AddOn's `docs/whats-new-upstream.md` should record.
+- Microsoft Entra sign-in for `/api` and `/mcp` (ticket #8, [ADR 0004](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0004-entra-token-validation-on-api-and-mcp/)). With `CC_AUTH_MODE=entra` every route except `GET /api/health` needs a valid Entra access token: RS256 signature against the tenant's signing keys (JWKS, fetched over HTTPS with a timeout and a short cache), `iss` (v2.0 and v1.0 forms), `aud`, `exp` and `nbf` with a declared clock skew, and `tid`. A failure is `401` with `WWW-Authenticate: Bearer` and the usual error shape; unreachable signing keys are `503`. The token and its claims are never logged. The human-only tools (`adr_accept`, `review_decide`, `collection_run_azure`) take the actor from the token's `oid`, need a person's delegated token (scope `access_as_user`, not an app-only token), and refuse a typed `actorId` that differs; `adr_create` records the token as author. New settings: `CC_AUTH_MODE`, `CC_ENTRA_TENANT_ID`, `CC_ENTRA_AUDIENCE`, `CC_ENTRA_HUMAN_SCOPE`, `CC_ENTRA_CLOCK_SKEW_SECONDS`, `CC_ENTRA_JWKS_CACHE_SECONDS`, `CC_BIND_HOST` (all in `.env.example`). The default is still `off`: a lab-only warning stays in the README. Entra settings with sign-in off, or `entra` without a tenant or audience, stop the start-up. Not tested against a real tenant (`VALIDATION.md`). The engine package is unchanged; the tool schemas make `actorId` optional, which the AddOn's `docs/whats-new-upstream.md` should record.
 - The server binds `127.0.0.1` unless `CC_BIND_HOST` is set; the container image sets `CC_BIND_HOST=0.0.0.0`, so the image listens as before. `/api/health` reports `auth`.
 
 ### Added
@@ -1003,7 +1035,7 @@ where a file came from with `gh attestation verify <file> --repo saulpatinojr/HC
 - **Release pipeline (ticket #7, ticket #16).** One workflow, `publish-core.yml`, owns the whole release in one ordered path. It starts only for a tag of the exact form `vMAJOR.MINOR.PATCH` (a tag such as `vtest` or `v0.1.0-rc.1` starts nothing). `build` (read-only) runs the guard, builds the wheel and sdist with `--no-create-gitignore` (otherwise `dist/.gitignore` could become an attested subject; the flag exists in uv 0.11.32, the version the workflow installs), verifies the wheel, exports the SBOM with `uv export --locked`, and keeps the files, the release notes and a sha256 list as one workflow artifact. `attest` (the only job that can sign) attests provenance and the SBOM for the wheel and the sdist with `actions/attest` and verifies them, naming this workflow file, the tag and the commit (`--signer-workflow`, `--source-ref`, `--source-digest`), waiting up to about four minutes in total for a new attestation to become readable. `release` (the only job with repository write permission, for a tag only) checks the sha256 list, verifies the attestations again on the downloaded files, creates the GitHub Release as a draft with the three files, re-reads the draft by its id until all three are `uploaded`, checks that it holds exactly those files (and, where GitHub reports a sha256, that it matches; when GitHub reports none it says so, and integrity then rests on the sha256 list and the attestations), and only then makes it public. If any step fails nothing is public, and the job says how to remove a leftover draft. An existing release for the tag is never touched and no file is ever replaced. `pypi` runs only for a tag and only when `PYPI_ENABLED` is `true`. Every job has a time limit and every `gh` call is cut off after five minutes. The SBOM `cloud-crawler-core.cdx.json` is attested as a predicate of the wheel and the sdist, not as a subject of its own; the file on the release is covered by the sha256 list. The draft, publish and attestation steps live in `scripts/release-publish.py`.
 - Dependencies: `pyjwt[crypto]==2.15.1` is now a direct, exactly pinned dependency of the appliance (host only, not the engine). It was already locked through the `mcp` SDK, so the resolved set is the same. `uv.lock` and `requirements.lock.txt` regenerated with `make lock`.
 - `CLAUDE.md`: next ADR number is 0005.
-- **Owner decisions of 2026-10-25 recorded** in [ADR 0004](docs/adr/0004-entra-token-validation-on-api-and-mcp.md), new section "Owner decisions": the `503` when the Entra signing keys cannot be fetched stays; `CC_AUTH_MODE=off` stays the default, with the warning and without a refusal to start; the loopback bind is the default and `0.0.0.0` only inside the image; any valid token for the configured tenant and audience may call the model tools (no client allow-list or role check yet). The README and `VALIDATION.md` now state these as decided, not open. No code changed. Ticket #8 stays open for the real-tenant check.
+- **Owner decisions of 2026-10-25 recorded** in [ADR 0004](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0004-entra-token-validation-on-api-and-mcp/), new section "Owner decisions": the `503` when the Entra signing keys cannot be fetched stays; `CC_AUTH_MODE=off` stays the default, with the warning and without a refusal to start; the loopback bind is the default and `0.0.0.0` only inside the image; any valid token for the configured tenant and audience may call the model tools (no client allow-list or role check yet). The README and `VALIDATION.md` now state these as decided, not open. No code changed. Ticket #8 stays open for the real-tenant check.
 - `README.md`: the release section is a numbered checklist (changelog, mandatory dry run with attestations, pre-tag check, tag, check, first adoption in the AddOn, recovery) and says what the checks can and cannot do.
 - `VALIDATION.md` records the checks run for the release on 2026-10-25 (tests, coverage, the appliance image, the SBOM, the action pins against the real tags, the workflow checks and the mutation check of the release tests) and what could not be run.
 - AddOn note (for `HCW-CloudCrawler_AddOn`'s `docs/whats-new-upstream.md`, not edited from here): from `v0.1.0` the release carries a third asset, `cloud-crawler-core.cdx.json` (CycloneDX 1.5), and provenance and SBOM attestations for the wheel and sdist; the wheel's file name and URL pattern are unchanged, and `core-update.yml` needs no change. It stays inert until the AddOn's `pyproject.toml` has a `CORE_REF` line, so adopting `v0.1.0` is a first pin made by hand (README, "Adopting 0.1.0 in the AddOn"); the bump pull requests follow from then on. The release is made by one workflow, `publish-core.yml`, and the release page appears only once everything has been checked.

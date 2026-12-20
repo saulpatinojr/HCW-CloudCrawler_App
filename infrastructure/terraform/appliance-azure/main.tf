@@ -11,7 +11,8 @@
 # either app, no sensitive output. The state holds identifiers only (client ids, object ids, resource ids).
 #
 # Validated and tested in CI with mocked providers (no sign-in). `terraform apply` is the owner's step after reading
-# the plan (docs/deploy-to-azure.md); no agent session runs it. Pattern: the Cloud Assessor App's appliance-azure root.
+# the plan (https://docs.hybridcloudworks.com/apps/cloud-crawler/deploy-to-azure/);
+# no agent session runs it. Pattern: the Cloud Assessor App's appliance-azure root.
 terraform {
   # 1.11 for the tests: tests/hosted_run.tftest.hcl uses `override_during = plan`.
   required_version = ">= 1.11.0"

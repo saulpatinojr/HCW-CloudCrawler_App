@@ -3,5 +3,5 @@
 # The last matching rule wins and paths are case-sensitive. Owners must be real GitHub users or teams with write access.
 #
 # This repository has one maintainer, so one rule covers every path. Add a narrower rule below it only when a second
-# owner exists for that path (for example `/docs/adr/ @someone`).
+# owner exists for that path (for example `/infrastructure/ @someone`).
 * @saulpatinojr

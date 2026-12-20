@@ -6,7 +6,8 @@ architecture appliance (evidence ledger, decision records, deterministic drift, 
 is seeded and versioned here and **moves downstream unchanged** to `saulpatinojr/HCW-CloudCrawler_AddOn` (ADR 0002).
 The website integrates only with the AddOn; this repository is the reference implementation, the enterprise
 deployment and the proving ground. The design is the website proposal
-`docs/architecture/azure-architecture-mcp-appliance.md` in `HCW-HybridCloudWorks`.
+`docs/architecture/azure-architecture-mcp-appliance.md` in `HCW-HybridCloudWorks`
+(https://docs.hybridcloudworks.com/architecture/azure-architecture-mcp-appliance/).
 
 - Run `uv sync --all-packages`, then `uv run ruff check . && uv run ruff format --check .`,
   `bash scripts/check-lockfiles.sh` and `uv run pytest -q --cov=packages --cov=src` before claiming anything works;
@@ -36,13 +37,29 @@ deployment and the proving ground. The design is the website proposal
   Azure-imposed exception: storage account names take no hyphen, so the sample accounts are `hcwsamplest*`
   (`tests/security/test_no_secrets.py` enforces the identifiers).
 - Owner-pasteable commands: no placeholders; bash and PowerShell both acceptable; say which shell.
-- ADRs in `docs/adr/` follow the template there (next number: 0009). Record limitations in `VALIDATION.md`. Keep
-  `CHANGELOG.md` current in the same pull request. Pull requests open ready for review and follow
-  `.github/PULL_REQUEST_TEMPLATE.md`.
+- ADRs are written on the documentation site, in `docs/apps/cloud-crawler/decisions/` of the website repository, from
+  the template there (next number: 0009), and listed in that folder's `decision-log.md`; see "Documentation model".
+  Record limitations in `VALIDATION.md`. Keep `CHANGELOG.md` current in the same pull request. Pull requests open
+  ready for review and follow `.github/PULL_REQUEST_TEMPLATE.md`.
 - **Keep the AddOn informed.** The AddOn (`saulpatinojr/HCW-CloudCrawler_AddOn`) adopts the engine from this repository, so
   when a change reaches it (the public surface of `packages/cloud-crawler-core`, tool schemas, detector ids, evidence kinds,
   the release workflows or their assets, the shared test rules), add an entry to the AddOn's `docs/whats-new-upstream.md` in
   the same change set, or say in the pull request why none is needed.
+
+## Documentation model
+
+Markdown lives only in `README.md`, `CHANGELOG.md`, `VALIDATION.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, this
+`CLAUDE.md`, the files GitHub reads from `.github/` (`SECURITY.md`, the pull request template,
+`copilot-instructions.md`), and the short READMEs of `infrastructure/`, `samples/` and the engine package (its wheel
+metadata needs it). `scripts/check-docs-governance.py` enforces this, and checks that every relative link in those
+files resolves; `tests/unit/test_docs_governance.py` runs it in the `test` job. Everything else (the guides, runbooks,
+architecture and decision records) goes on the HCW documentation site, https://docs.hybridcloudworks.com/apps/cloud-crawler/,
+which is written in the `docs/apps/cloud-crawler/` folder of the website repository `saulpatinojr/HCW-HybridCloudWorks`
+(owner decision 2026-12-20). Never add a `docs/` folder here, and never add a second documentation site (the GitHub
+Pages site that `pages.yml` built was retired with the move). The GitHub Wiki is retired: do not write to it or link to
+it. Where a document goes is decided by its content, not its file name, and there must never be competing sources of
+truth. A change here that makes a site page wrong (a setting, a command, an error code, a limitation) updates that page
+in a website pull request opened alongside it.
 
 ## How to communicate with the owner
 

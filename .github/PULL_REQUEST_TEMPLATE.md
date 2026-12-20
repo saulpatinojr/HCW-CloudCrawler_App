@@ -58,7 +58,8 @@ run and why. Distinguish static, local, CI, staging, and production evidence. --
 ## Documentation and operations
 
 - [ ] User-facing or developer documentation updated when needed.
-- [ ] `CHANGELOG.md` updated in this pull request; a decision record (`docs/adr/`) or `VALIDATION.md` entry added when needed.
+- [ ] `CHANGELOG.md` updated in this pull request; a decision record (on the documentation site, https://docs.hybridcloudworks.com/apps/cloud-crawler/decision-log/) or `VALIDATION.md` entry added when needed.
+- [ ] A documentation site page this change makes wrong (https://docs.hybridcloudworks.com/apps/cloud-crawler/) is updated in a website pull request, linked here.
 - [ ] If the change reaches the AddOn (engine surface, tool schemas, detector ids, evidence kinds, release workflows), its `docs/whats-new-upstream.md` entry is written here, or this description says why none is needed.
 - [ ] Remaining work is recorded in the repository's established tracker.
 - [ ] Rollout and rollback owners are identified when the change affects a shared environment.
