@@ -50,6 +50,14 @@ once, merge one before rebasing the next.
 
 ### Changed
 
+- **The AddOn's running note about this repository is now `UPSTREAM.md`.** On 2026-12-21 the owner approved moving the
+  add-ons' own documentation to the HCW documentation site, as this repository's moved on 2026-12-20. The AddOn
+  (`HCW-CloudCrawler_AddOn`) kept its note about what reaches it from here, but moved it from `docs/whats-new-upstream.md`
+  to `UPSTREAM.md` at its root. `CLAUDE.md` ("Keep the AddOn informed"), the pull request template, the Copilot
+  instructions and the release steps in `README.md` now name the new file. Older entries below that name the old path
+  are history. Nothing in the engine, the appliance or the workflows changes, so the AddOn's note needs no entry for
+  this; the AddOn records the move itself.
+
 - **The documentation moved to the HCW documentation site, and this repository keeps no `docs/` folder** (owner
   decision 2026-12-20: "the wiki does not exist anymore and /docs should not [be] documentation"). The twelve guide
   pages (product overview, architecture, security, known limitations, quick start, installation, configuration,

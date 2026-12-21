@@ -22,7 +22,7 @@ this repository. `CONTRIBUTING.md` is the contract; this file points at it.
 - Check the rules of `CLAUDE.md` that must not weaken: Azure MCP Server stays at 3.0.0, the startup refusal under
   Azure client secrets, content-free logs, payload redaction, `callsAzure: false` on tools that do not call Azure.
 - `CHANGELOG.md` is updated in the same pull request, and a change that reaches the AddOn (engine surface, tool
-  schemas, detector ids, release workflows) names its `docs/whats-new-upstream.md` entry or says why none is needed.
+  schemas, detector ids, release workflows) names its entry in the AddOn's `UPSTREAM.md` or says why none is needed.
 
 ## When writing code
 
