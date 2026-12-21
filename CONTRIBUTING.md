@@ -96,7 +96,7 @@ Say in your pull request which of these you ran and what each result proves. Do 
 - **Keep the AddOn informed.** The AddOn repository (`saulpatinojr/HCW-CloudCrawler_AddOn`) adopts the engine from here.
   If your change reaches it (the public surface of `packages/cloud-crawler-core`, tool schemas, detector ids, evidence
   kinds, the release workflows or their assets, the shared test rules), add an entry to the AddOn's
-  `docs/whats-new-upstream.md` in the same change set, or say in the pull request why none is needed.
+  `UPSTREAM.md` (until 2026-12-21 `docs/whats-new-upstream.md`) in the same change set, or say in the pull request why none is needed.
 - Record limitations of what you could not test in `VALIDATION.md`, and decisions in an ADR.
 - Add or update tests with the change, including the failure and denial paths. A test that cannot fail proves nothing.
 

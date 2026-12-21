@@ -742,7 +742,7 @@ the engine is not adopted yet; nothing to bump" and opens no pull request. The f
 
 2. Run `uv lock` (it records the wheel's sha256 in `uv.lock`), then `uv run ruff check .` and `uv run pytest -q`, commit
    `pyproject.toml` and `uv.lock`, and open a pull request.
-3. Add this entry at the top of "What changed" in the AddOn's `docs/whats-new-upstream.md`, in the same pull request
+3. Add this entry at the top of "What changed" in the AddOn's `UPSTREAM.md` (until 2026-12-21 `docs/whats-new-upstream.md`), in the same pull request
    (change the date if you tagged on another day):
 
    ```markdown
