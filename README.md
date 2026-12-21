@@ -825,9 +825,9 @@ Hub (a public registry of images) as `docker.io/hybridcloudworks/img-cc-applianc
 `.github/workflows/publish-images.yml`
 ([ADR 0008](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0008-hosted-run-on-container-apps-with-azure-mcp-over-http/), decision 5).
 
-> **Status: built, never used.** No image has been published. The workflow has never run on GitHub, and Docker was
-> not available where it was written, so the image was not even built there. Everything below describes what the
-> files are written to do; the tests check the files as text and run the scripts against stand-ins.
+> **Status: dry runs only.** No image has been published. Manual dry runs of the workflow have run on GitHub since
+> 2026-12-18 (they build and scan the image and publish nothing; see `CHANGELOG.md`), and publishing stays switched
+> off until the owner turns it on. The tests check the files as text and run the scripts against stand-ins.
 
 **What starts it, and what each start does.**
 

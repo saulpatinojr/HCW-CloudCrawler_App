@@ -10,7 +10,7 @@ deployment and the proving ground. The design is the website proposal
 (https://docs.hybridcloudworks.com/architecture/azure-architecture-mcp-appliance/).
 
 - Run `uv sync --all-packages`, then `uv run ruff check . && uv run ruff format --check .`,
-  `bash scripts/check-lockfiles.sh` and `uv run pytest -q --cov=packages --cov=src` before claiming anything works;
+  `bash scripts/check-lockfiles.sh` and `uv run pytest -q --cov=packages --cov=src --cov-fail-under=96` (the floor CI enforces) before claiming anything works;
   `make test-contract` for anything touching the Azure MCP contract (it starts the real 3.0.0 server through npx,
   no Azure sign-in). Never claim a check passed that you did not run.
 - **Azure MCP Server stays at 3.0.0** (ADR 0001): npm `@azure/mcp@3.0.0`, container
