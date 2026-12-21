@@ -13,6 +13,18 @@ once, merge one before rebasing the next.
 
 ### Security
 
+- **Three locked Python packages move to releases that fix published flaws** (reported by a third-party dependency
+  scanner on 2026-12-21). `starlette` 1.9.0 → 1.11.2 (1.11.2 stops a route pattern with two parameters in one path
+  segment from backtracking, a denial-of-service fix; 1.11.1 anchors route patterns to the true end of the path),
+  `python-multipart` 0.0.32 → 0.0.37 (pulled in by `mcp`; the scanner reports a path traversal in the older release),
+  and `urllib3` 2.8.0 → 2.8.1 (three high-severity fixes listed in urllib3's changelog, among them a denial of service
+  on chunked responses; here `urllib3` is only in the development tools, through `pip-audit`). `uv.lock` was
+  regenerated with `uv lock --upgrade-package` using the pinned uv 0.13.8, and `requirements.lock.txt` with
+  `scripts/export-lockfiles.sh`. No route here uses two parameters in one segment, so no route changes behaviour. The
+  scanner's other findings in this repository were checked and need no change: the infrastructure findings in
+  `samples/sample-resource-graph.json` and `samples/terraform/sample-estate.*.json` are the fictional estate the drift
+  detectors are meant to find faults in. Nothing here reaches the AddOn, which locks its own dependencies.
+
 - **The two high-severity findings the image scan reported are decided and guarded** (found by the
   `publish-images.yml` dry run of 2026-12-18). Debian 13 marks both `no-dsa`, so no Debian update is coming for either,
   and neither package can leave the image: `libsqlite3-0` is needed by the essential `util-linux` (through
