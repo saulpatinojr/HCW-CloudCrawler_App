@@ -1,171 +1,155 @@
+<p align="center">
+  <img src=".github/assets/banner.svg" width="100%" alt="Cloud Crawler banner: the product name and the line &quot;Architecture decisions, checked against what Azure actually reports&quot; beside a small network of amber nodes on a dark grid, with the Hybrid Cloud Works wordmark.">
+</p>
+
 # HCW Cloud Crawler, App edition
 
-[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![ci](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/workflows/ci.yml/badge.svg)](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/workflows/ci.yml)
+[![security](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/workflows/security.yml/badge.svg)](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/workflows/security.yml)
+[![CodeQL](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/workflows/codeql.yml/badge.svg)](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/workflows/codeql.yml)
+![Python 3.15](https://img.shields.io/badge/python-3.15-3776AB)
+![Azure MCP Server 3.0.0](https://img.shields.io/badge/Azure%20MCP%20Server-3.0.0%20pinned-F59E0B)
+![status: not production](https://img.shields.io/badge/status-not%20production-94A3B8)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Cloud Crawler is Hybrid Cloud Works' Azure architecture appliance: an evidence
-ledger, architecture decision records, deterministic drift detection and
-review proposals, with **Azure MCP Server 3.0** as the source of truth for what
-Azure reports and this appliance as the source of truth for what was decided,
-claimed, contradicted, reviewed and approved.
+I write architecture decisions for Azure estates, and the hard part was never writing them: it was knowing, six months
+later, whether the estate still matched what we decided. So I built Cloud Crawler to keep every decision tied to
+evidence, and to say plainly when what Azure reports contradicts what the decision claims.
 
-This repository is the **upstream product**. It owns the engine
-(`packages/cloud-crawler-core`), the appliance application
-(`src/cloud_crawler_appliance`) and, in later releases, the Azure MCP host,
-the live collectors, the persistent ledger and the Container Apps deployment.
-It is the reference implementation, the enterprise deployment option and the
-proving ground. It is **not** integrated into hybridcloudworks.com: the site
-integrates only with the derived lab edition,
-[`HCW-CloudCrawler_AddOn`](https://github.com/saulpatinojr/HCW-CloudCrawler_AddOn),
-which adopts the engine from here unchanged.
+Cloud Crawler is Hybrid Cloud Works' Azure architecture appliance. **Azure MCP Server 3.0.0 is the source of truth for
+what Azure reports; the appliance is the source of truth for what was decided, claimed, contradicted, reviewed and
+approved.** Each claim in a decision record is bound to a deterministic detector, so a verdict is always computed from
+evidence, never written by a model.
 
-The design this repository implements is the owner-approved proposal
-*Azure Architecture MCP Appliance on Azure MCP Server 3.0* in the website
-repository, published as
-[Azure Architecture MCP Appliance on Azure MCP Server 3.0](https://docs.hybridcloudworks.com/architecture/azure-architecture-mcp-appliance/).
-Its decisions that bind this repository are recorded as decision records (ADRs) in the
-[decision log](https://docs.hybridcloudworks.com/apps/cloud-crawler/decision-log/) on the HCW documentation site.
+> [!IMPORTANT]
+> **Not production.** This is version 0.2.0, the first implementation slice. The hosted connection, the image release
+> and the Azure deployment code exist but have **not been run** against a real managed identity, Docker Hub or Azure
+> ("What is built today" below and [VALIDATION.md](VALIDATION.md) say exactly what has and has not been exercised).
 
-**The long-form documentation is on the HCW documentation site**, at
-[docs.hybridcloudworks.com/apps/cloud-crawler](https://docs.hybridcloudworks.com/apps/cloud-crawler/): the product
-overview, architecture, security overview, known limitations, quick start, installation, configuration, deployment,
-Deploy to Azure, operations, testing, troubleshooting and the decision records. It is written in the `docs/` folder of
-the website repository, [HCW-HybridCloudWorks](https://github.com/saulpatinojr/HCW-HybridCloudWorks). This repository
-has no `docs/` folder and no wiki (owner decision 2026-12-20; see "Where the documentation lives" below).
+**Full documentation:** [docs.hybridcloudworks.com/apps/cloud-crawler](https://docs.hybridcloudworks.com/apps/cloud-crawler/)
+&nbsp;·&nbsp; **Lab edition on the website:** [docs.hybridcloudworks.com/addons/cloud-crawler](https://docs.hybridcloudworks.com/addons/cloud-crawler/)
+&nbsp;·&nbsp; **Decision log:** [ADRs](https://docs.hybridcloudworks.com/apps/cloud-crawler/decision-log/)
 
-## What it does
+## What it keeps
 
 | Record | Meaning |
 | --- | --- |
-| **Evidence** | What Azure reported (Observed), what an artifact says (Imported), what a decision states (Declared), what was derived or inferred, and what is proposed. Every record is hashed, redacted and carries provenance and an expiry. |
+| **Evidence** | What Azure reported (*observed*), what an artifact says (*imported*), what a decision states (*declared*), what was *derived* or *inferred*, and what is *proposed*. Every record is hashed, redacted and carries provenance and an expiry. |
 | **Decision record** | An ADR with context, drivers, alternatives, consequences and **claims**, each claim bound to a deterministic detector. |
-| **Drift finding** | The verdict of one claim against current evidence: `supported`, `contradicted`, `unknown` or `not-applicable`. Unknown lowers coverage, never score. |
+| **Drift finding** | The verdict of one claim against current evidence: `supported`, `contradicted`, `unknown` or `not-applicable`. **Unknown lowers coverage, never score.** |
 | **Contradiction** | An open, dated record that a claim is contradicted by evidence, with the evidence ids. |
-| **Review proposal** | What a contradiction, a retirement notice, an Advisor finding or a cost ceiling asks the architects to decide, with an approval trail. |
+| **Review proposal** | What the architects are asked to decide (a `retirement`, `contradiction`, `advisor`, `cost`, `expiry` or `supersession` proposal), with an approval trail. |
 
-Azure MCP Server is consumed as a separate process, pinned to **3.0.0**
-(ADR 0001). The appliance never links it, never forks it and never stores an
-Azure credential. The App edition can reach it in two ways. On a developer's
-computer it starts the server as a child process over stdio (the two programs
-pass messages through the child's input and output) with the developer's own
-credential chain; that is the development model. Hosted, it can call a
-separate Azure MCP Server over HTTP and sign in to it with a managed identity
-(an identity Azure gives to a running resource, with no password or key);
-that connection exists in the code, is off by default and has **not yet been
-run against a real managed identity**
-([ADR 0008](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0008-hosted-run-on-container-apps-with-azure-mcp-over-http/),
-"Connecting to a hosted Azure MCP Server" below). Forwarding a person's own
-token through Azure MCP's on-behalf-of flow is not built.
-The AddOn edition cannot reach Azure at all (ADR 0003).
+## How it works
 
-## Is there a user interface?
+```mermaid
+flowchart LR
+    subgraph sources["Evidence in"]
+        AZ["Azure MCP Server 3.0.0<br/>read-only tools"]
+        ARG["Resource Graph export"]
+        TF["Terraform state or plan"]
+    end
+    subgraph appliance["Cloud Crawler appliance"]
+        L[("Evidence ledger<br/>hashed, redacted")]
+        D["Decision records<br/>claims bound to detectors"]
+        DET{{"Deterministic<br/>detectors"}}
+        F["Drift findings<br/>contradictions"]
+        R["Review proposals"]
+    end
+    P(["A person<br/>accepts and decides"])
+    AZ -- collection_run_azure --> L
+    ARG -- evidence_ingest --> L
+    TF -- evidence_ingest --> L
+    L --> DET
+    D --> DET
+    DET --> F --> R
+    R -- review_decide --> P
+    D -- adr_accept --> P
+```
 
-No, and that is by design for now. This App edition has no screens of its own: it is an HTTP API (`/api/health`)
-and an MCP server (`/mcp`) that other programs call, and nothing in this repository serves a web page. The screens
-people use live elsewhere, in the owner-approved design (the website repository's proposal *Azure Architecture MCP
-Appliance on Azure MCP Server 3.0*, sections 7, 9 and 17):
+Everything a model or an agent can do goes through the MCP tools below. Accepting a decision and deciding a review are
+**human-only** tools: they record only a hash of the person's object id, and with Microsoft Entra sign-in on they need a
+token a person signed in to get.
 
-- **The website** (hybridcloudworks.com) owns sign-in, the tenant and subscription pickers, the chat, the evidence
-  and drift views and the approvals. The proposal's feature table calls this "Lab page ... Website only".
-- **The AddOn** ([`HCW-CloudCrawler_AddOn`](https://github.com/saulpatinojr/HCW-CloudCrawler_AddOn)) carries a small
-  web pane (its `web/` folder) that the website frames. It never calls Azure.
-- **This App edition** may one day carry its own sign-in and chat loop for an "enterprise package": the proposal
-  marks both as optional and for that package only. Neither is built here.
+## Why Azure MCP Server, and why pinned at 3.0.0
 
-Until the owner decides to build that enterprise package, treat this repository as headless.
+Azure MCP Server is Microsoft's own MCP server for Azure, so the appliance reads Azure through the same read-only tools
+an agent would use, rather than through an SDK of its own. It runs as a **separate process**: the appliance never links
+it, never forks it and never stores an Azure credential.
 
-## Status
+It is pinned to exactly **3.0.0** (npm `@azure/mcp@3.0.0`, and the container image by digest), and a contract test
+starts the real server, lists its tools and compares them with a committed snapshot
+(`tests/contract/snapshots/azmcp-3.0.0-tools.json`). An upgrade that changes the tool surface fails the build instead
+of quietly changing what an observation means. The pin moves only when a decision record says the upgrade criteria are
+met ([ADR 0001](https://docs.hybridcloudworks.com/apps/cloud-crawler/decision-log/)).
 
-First implementation slice. The version in this repository is 0.2.0 (`CHANGELOG.md` lists what it holds); it is
-the first version that carries the hosted connection, the image release workflow and the deployment code described
-further down. What exists today:
+## Identity: never a secret
 
-- the engine's evidence, provenance, collection-run, decision, claim, drift,
-  contradiction and review models, canonical hashing and redaction;
-- the Azure Resource Graph export normaliser (JSON array export);
-- the Terraform normalisers: a state file (version 4) or a plan (`terraform show -json`) becomes the same resource rows through
-  a table of azurerm types, and whatever Terraform cannot say stays `unknown` ([ADR 0005](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0005-terraform-evidence-is-read-through-a-provider-type-table/));
-- the Azure MCP host (`src/cloud_crawler_appliance/mcp_host`): Azure MCP
-  Server 3.0.0 as a child process over stdio (the development model, the
-  developer's own credential chain, nothing held by the appliance), a
-  recorded host that replays the fictional results in `samples/azure-mcp`,
-  or a hosted server called over HTTP under a managed identity (off by
-  default; see "Also today" below);
-  a read-only tool allow-list the contract test proves against the pinned
-  snapshot; the result-to-evidence mapping (tool, server, version, protocol,
-  parameter hashes, subject) and the standard collection sequence;
-- the Azure observation detectors `advisor-findings` (a `New` record is a
-  contradiction; `Dismissed` and `Postponed` are accepted risk),
-  `retirement-exposure` (opens a retirement proposal with the date and the
-  Advisor remediation) and `policy-assignment-present`;
-- the wave-one detectors: `zone-redundancy` (SQL databases, storage accounts,
-  App Service plans, PostgreSQL flexible servers, Cosmos DB accounts, AKS
-  clusters, virtual machine scale sets and public IP addresses; a single
-  virtual machine row answers `unknown`, because redundancy is a property of
-  the instance set), `public-access-disabled` and `private-endpoint-present`
-  (twelve data, secret, messaging and compute types), `managed-identity`,
-  and the valued `tag-required`, `sku-allowed` and `region-allowed`, whose
-  claims compare the reading with `exists`, `in`, `eq` and the like;
-- the drift engine and the in-memory ledger;
-- an MCP server (streamable HTTP, stateless) with the proposal's catalogue
-  minus the Full-only tools: `adr_create`, `adr_get`, `adr_list`,
-  `evidence_ingest`, `evidence_list`, `evidence_get`, `drift_evaluate`,
-  `drift_list`, `contradiction_list`, `review_list` and `review_get` for the
-  model, `review_propose`, the human-only `adr_accept` and `review_decide`,
-  which store only the hash of a person's object id (typed by the caller with
-  sign-in off, taken from the Microsoft Entra token with sign-in on; every tool
-  carries `meta.caller`), and, only when a host is configured, the Full-only
-  `collection_run_azure`, the one tool with `meta.callsAzure: true`; and a
-  flat `/api/health` whose `azureConnectivity` names the host mode;
-- a contract test that starts the real Azure MCP Server 3.0.0 over stdio and
-  snapshots its tool list, so an unreviewed upgrade fails the build, and a
-  second one that starts it over HTTP on this computer's own address and
-  compares its tool list with the same snapshot;
-- three acceptance scenarios, in-process and over streamable HTTP: the
-  zone-redundancy contradiction, the six-claim "production platform
-  baseline" over every wave-one detector, and the Azure observations
-  (retirement review generation, Advisor contradiction with accepted risk,
-  policy assignment) through `collection_run_azure` on the recorded host.
+| Where it runs | How it reaches Azure MCP Server | Who holds the credential |
+| --- | --- | --- |
+| A developer's computer | Starts the server as a child process over stdio | The developer's own credential chain (for example `az login`); the appliance never sees a token |
+| Hosted (ADR 0008) | Calls a separate server over HTTP with a token from its own **user-assigned managed identity** | Azure; the token is for the Azure MCP application only, kept in memory and never logged or stored |
+| A person's own access (on-behalf-of) | Not built | |
 
-Also today: optional Microsoft Entra sign-in on `/api` and `/mcp` (ADR 0004, off by
-default; see "Signing in with Microsoft Entra" below).
+The appliance **refuses to start** when `AZURE_CLIENT_SECRET`, `AZURE_CLIENT_CERTIFICATE_PATH`,
+`AZURE_CLIENT_CERTIFICATE_PASSWORD`, `AZURE_USERNAME` or `AZURE_PASSWORD` is present, so a secret-bearing setup cannot
+start by accident. Optional Microsoft Entra sign-in protects `/api` and `/mcp` ("Signing in with Microsoft Entra" below).
 
-Also today, off by default: **the hosted connection** (`CC_AZMCP_MODE=http`,
-[ADR 0008](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0008-hosted-run-on-container-apps-with-azure-mcp-over-http/)).
-The appliance can call an Azure MCP Server 3.0.0 that runs in its own
-container, over HTTP, and sign in to it with its own managed identity. It is
-tested against a fake server and a fake identity on this computer, and the
-real 3.0.0 server answers it over HTTP on this computer's own address. **It
-has not yet been exercised against a real managed identity:** no token was
-ever asked from Azure, no call to Azure was made, and the container image was
-never run. See "Connecting to a hosted Azure MCP Server" below.
+## The hosted run: what is built today
 
-Also today, built and not yet used: **the image release and the deployment
-code** (the second follow-up of ADR 0008). A workflow, `publish-images.yml`,
-can publish the appliance image to Docker Hub, signed, when a version tag is
-pushed; it stays switched off until the owner does the steps under
-"Releasing the image" below. A Terraform folder,
-`infrastructure/terraform/appliance-azure/`, describes the two container apps,
-their two managed identities and the read-only access the hosted connection
-needs ([Deploy to Azure](https://docs.hybridcloudworks.com/apps/cloud-crawler/deploy-to-azure/)). **No image has been
-published, nothing has been deployed, and no call to Azure or Docker Hub was
-made:** the workflow's files and the Terraform were checked on a computer and
-in tests only.
+[ADR 0008](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0008-hosted-run-on-container-apps-with-azure-mcp-over-http/)
+describes the hosted run as **two container apps** in Azure Container Apps, the appliance and Azure MCP Server 3.0.0,
+each with its own user-assigned managed identity.
 
-Not yet: forwarding a person's own token to a hosted Azure MCP
-(on-behalf-of), a first published image and a first deployment (the code for
-both exists; neither has been run), live
-collectors beyond the standard sequence, the persistent ledger, the
-`cost-ceiling` detector, the operator pane.
-The roadmap is section 22 of the proposal; nothing here is production.
+| Piece | State today |
+| --- | --- |
+| The hosted connection (`CC_AZMCP_MODE=http`) | Built, **off by default**. Tested against a fake server and a fake identity, and against the real 3.0.0 server on `127.0.0.1`. Not yet run against a real managed identity. |
+| The image release (`publish-images.yml`) | Built, switched off until the owner does the steps under "Releasing the image". No image published yet. |
+| The deployment code (`infrastructure/terraform/appliance-azure/`) | Built: two container apps, two managed identities and the read-only access the connection needs. Plan-only tests with mocked providers; never applied. |
+| On-behalf-of, live collectors beyond the standard sequence, the persistent ledger, the `cost-ceiling` detector, an operator pane | Not yet. |
 
-## Getting started
+## Detectors
 
-Prerequisites: Python 3.15.2 or later on the 3.15 line, `uv`, and Node.js 26 for the
-contract test (it runs `npx @azure/mcp@3.0.0`; Node.js 22 or later works).
-uv 0.13.6 or newer downloads Python 3.15.2 or later for you (the workflows
-install uv 0.13.8). An older uv cannot download a 3.15 release the project
-accepts (3.15.2 or later), so with an older uv install Python 3.15.2 first, as
-[CONTRIBUTING.md](CONTRIBUTING.md#set-up-and-check-your-change) describes.
+Detector ids are only ever added, never renamed.
+
+| Detector | What it checks |
+| --- | --- |
+| `zone-redundancy` | SQL databases, storage accounts, App Service plans, PostgreSQL flexible servers, Cosmos DB accounts, AKS clusters, scale sets and public IPs. A single VM answers `unknown`: redundancy belongs to the instance set. |
+| `public-access-disabled`, `private-endpoint-present` | Twelve data, secret, messaging and compute resource types. |
+| `managed-identity` | That a resource uses a managed identity. |
+| `tag-required`, `sku-allowed`, `region-allowed` | Valued claims, compared with `exists`, `in`, `eq` and the like. |
+| `advisor-findings` | A `New` Advisor record is a contradiction; `Dismissed` and `Postponed` are accepted risk. |
+| `retirement-exposure` | Opens a retirement proposal with the date and the Advisor remediation. |
+| `policy-assignment-present` | That a policy assignment exists at the scope. |
+
+Evidence can also come from files: a Resource Graph export (JSON array), or a Terraform state (version 4) or plan
+(`terraform show -json`), read through a table of azurerm types; whatever Terraform cannot say stays `unknown`
+([ADR 0005](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0005-terraform-evidence-is-read-through-a-provider-type-table/)).
+
+## MCP tools
+
+The MCP endpoint is streamable HTTP, stateless, at `/mcp`. Every tool carries annotations and `meta.callsAzure`.
+
+| Tool | What it does | Caller |
+| --- | --- | --- |
+| `adr_create` | Create a decision record with its claims, as a draft (or proposed) | model |
+| `adr_get` / `adr_list` | Read one decision record / list them | model |
+| `adr_accept` | Accept a draft or proposed decision | **human only** |
+| `evidence_ingest` | Validate, hash, redact, normalise and store an artifact or an Azure MCP result | model |
+| `evidence_list` / `evidence_get` | List evidence without payloads / read one record | model |
+| `drift_evaluate` | Run every claim's detector of one decision against the ledger | model |
+| `drift_list` | List the findings for one decision, optionally by verdict | model |
+| `contradiction_list` | List open contradictions | model |
+| `review_propose` | Open a review proposal | model |
+| `review_list` / `review_get` | List review proposals / read one with its approval trail | model |
+| `review_decide` | Approve or reject an open review proposal | **human only** |
+| `collection_run_azure` | Run the standard read-only collection through Azure MCP Server. Listed only when a host is configured; the one tool with `meta.callsAzure: true` | **human only** |
+
+## Quick start
+
+You need Python 3.15.2 or later on the 3.15 line and [uv](https://docs.astral.sh/uv/) 0.13.6 or newer (the workflows
+use 0.13.8). The contract test also needs Node.js (26 is what CI uses; 22 or later works). With an older uv, install
+Python 3.15.2 first, as [CONTRIBUTING.md](CONTRIBUTING.md#set-up-and-check-your-change) describes.
 
 ```bash
 uv sync --all-packages
@@ -173,38 +157,55 @@ uv run ruff check . && uv run ruff format --check .
 uv run pytest -q --cov=packages --cov=src
 ```
 
-Run the appliance locally (no Azure access is needed):
+Run the appliance on this computer. None of these needs Azure access except the last:
 
 ```bash
+# no Azure MCP host at all
 uv run python -m cloud_crawler_appliance
-```
 
-With the recorded Azure MCP host, so `collection_run_azure` replays the
-fictional results in `samples/azure-mcp`:
-
-```bash
+# the recorded host: collection_run_azure replays the fictional results in samples/azure-mcp
 CC_AZMCP_MODE=recorded uv run python -m cloud_crawler_appliance
-```
 
-With the real Azure MCP Server 3.0.0 as a child process over stdio (the
-development model; Node.js 26, `az login` first; every call is read-only and
-the appliance never sees a token):
-
-```bash
+# the development model: the real Azure MCP Server 3.0.0 over stdio (Node.js, az login first; every call is read-only)
 AZURE_TOKEN_CREDENTIALS=AzureCliCredential CC_AZMCP_MODE=stdio uv run python -m cloud_crawler_appliance
 ```
 
-Then `GET http://127.0.0.1:8080/api/health` answers a flat document with `id`,
-`version` and `edition` at the top level, and the MCP endpoint is
-`http://127.0.0.1:8080/mcp`.
+Then `GET http://127.0.0.1:8080/api/health` answers a flat document with `id`, `version` and `edition` at the top
+level, and the MCP endpoint is `http://127.0.0.1:8080/mcp`. The same commands are `make run`, `make run-recorded` and
+`make run-stdio`.
 
-Run the Azure MCP contract test on its own (needs network for the npm
-download; no Azure sign-in, because only `initialize` and `tools/list` are
-sent):
+Run the Azure MCP contract test on its own (it downloads the server from npm; no Azure sign-in, because only
+`initialize` and `tools/list` are sent):
 
 ```bash
 uv run pytest tests/contract -q -m azmcp
 ```
+
+## The App and its lab edition
+
+The website, hybridcloudworks.com, does not integrate with this repository. It frames the lab edition,
+[HCW-CloudCrawler_AddOn](https://github.com/saulpatinojr/HCW-CloudCrawler_AddOn), which installs this repository's
+engine (`packages/cloud-crawler-core`) unchanged as a release wheel.
+
+| | App edition (this repository) | Lab edition (the AddOn) |
+| --- | --- | --- |
+| Reaches Azure | Through Azure MCP Server 3.0.0, read-only | Never: it cannot construct an Azure credential |
+| Evidence | Collected from Azure, or ingested from files | Uploaded by a visitor |
+| Storage | In-memory ledger today (persistent ledger planned) | In memory, expires after two hours |
+| Interface | Headless: an HTTP API and an MCP server | A small pane the website frames |
+| Docs | [Apps, Cloud Crawler](https://docs.hybridcloudworks.com/apps/cloud-crawler/) | [Add-ons, Cloud Crawler](https://docs.hybridcloudworks.com/addons/cloud-crawler/) |
+
+There is no user interface here by design. In the approved design the website owns sign-in, the pickers, the chat and
+the approvals; an enterprise package might one day add its own sign-in and chat loop here, and neither is built. The
+design itself is the proposal
+[Azure Architecture MCP Appliance on Azure MCP Server 3.0](https://docs.hybridcloudworks.com/architecture/azure-architecture-mcp-appliance/);
+its roadmap is section 22.
+
+## Reference
+
+The sections below are the operating reference: settings, sign-in, the real-tenant check and the release steps. The
+guides (architecture, configuration, deployment, operations, troubleshooting) are on the
+[documentation site](https://docs.hybridcloudworks.com/apps/cloud-crawler/).
 
 ## Connecting to a hosted Azure MCP Server
 
