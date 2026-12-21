@@ -50,6 +50,15 @@ once, merge one before rebasing the next.
 
 ### Changed
 
+- **The README opens with a banner and a visual overview.** A new SVG banner, `.github/assets/banner.svg` (the Cloud
+  Crawler amber of the Hybrid Cloud Works family), sits above status badges for the `ci`, `security` and `CodeQL`
+  workflows. The opening sections were rewritten: why the appliance exists, the five records it keeps, a Mermaid
+  diagram of how evidence, decisions and detectors meet, why Azure MCP Server is pinned at 3.0.0, how identity works
+  without a secret, what of the hosted run (ADR 0008) is built today and what is not, tables of the detectors and the
+  fifteen MCP tools (names read from `mcp_server.py`), the quick start, and how this App and its lab edition differ.
+  The operating reference below them (settings, sign-in, the real-tenant check, both release procedures) is unchanged,
+  so the tests that read it still pass. Nothing in the code changes.
+
 - **The AddOn's running note about this repository is now `UPSTREAM.md`.** On 2026-12-21 the owner approved moving the
   add-ons' own documentation to the HCW documentation site, as this repository's moved on 2026-12-20. The AddOn
   (`HCW-CloudCrawler_AddOn`) kept its note about what reaches it from here, but moved it from `docs/whats-new-upstream.md`
