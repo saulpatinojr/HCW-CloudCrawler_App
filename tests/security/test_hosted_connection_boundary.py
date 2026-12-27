@@ -99,7 +99,7 @@ def test_a_hosted_run_logs_codes_counts_and_durations_only(http_host, fake_azmcp
     raw = capsys.readouterr().err
     assert_private(raw)
     lines = [json.loads(line) for line in raw.splitlines()]
-    assert len(lines) == 6 == len(guarded)  # one for opening, one for each of the five calls, each through the guard
+    assert len(lines) == 10 == len(guarded)  # one for opening, one for each of the nine calls, each through the guard
     assert lines[0] == {"ts": lines[0]["ts"], "event": "azure_mcp_call", "status": "ok", "ms": lines[0]["ms"]} | {
         "opened": True,
         "attempts": 1,
@@ -107,14 +107,13 @@ def test_a_hosted_run_logs_codes_counts_and_durations_only(http_host, fake_azmcp
     assert [(line.get("tool"), line["status"]) for line in lines[1:]] == [
         ("subscription_list", "ok"),
         ("group_list", "server_timeout"),
-        ("advisor_recommendation_list", "ok"),
-        ("advisor_recommendation_list", "ok"),
+        *[("advisor_recommendation_list", "ok")] * 6,
         ("policy_assignment_list", "ok"),
     ]
     for line in lines:
         assert set(line) <= {"ts", "event", "status", "ms", "opened", "attempts", "tool"}
         assert isinstance(line["ms"], int) and line["event"] == "azure_mcp_call"
-    assert run.errors == ["server_timeout"]
+    assert run.errors == ["server_timeout", "tool_error"]  # no groups, so nothing to ask what is in them
 
 
 @pytest.mark.parametrize(("server", "identity"), FAILURES)
@@ -160,6 +159,13 @@ def test_the_new_words_are_a_closed_set_and_nothing_else_gets_past_the_guard(lou
         "server_timeout",
         "server_auth",
         "identity_unavailable",
+        "records_loaded",
+        "records_saved",
+        "records_unreadable",
+        "records_unavailable",
+        "records_conflict",
+        "records_too_large",
+        "scheduled_read",
     }
     # none of them shadows a word the engine already allows, and `server_version` is the engine's own
     assert not {w.value for w in logs.Word} & ALLOWED_WORDS and "server_version" in ALLOWED_WORDS
@@ -264,10 +270,14 @@ def test_a_successful_hosted_run_logs_the_mode_as_a_fixed_word(http_host, loud, 
     answer = asyncio.run(run())
     assert answer.is_error is False and answer.structured_content["azureConnectivity"] == "http"
     assert answer.structured_content["run"]["identityMode"] == "managed-identity"
-    assert answer.structured_content["run"]["summary"] == {"evidence": 5, "rows": 7, "errors": 0}
-    last = lines_of(capsys)[-1]
-    assert (last["event"], last["mode"], last["evidence"], last["errors"]) == ("collection_run", "http", 5, 0)
-    assert ACTOR not in str(answer.content) and len(ledger.evidence) == 5
+    assert answer.structured_content["run"]["summary"] == {"evidence": 10, "rows": 24, "errors": 0}
+    raw = capsys.readouterr().err
+    assert_private(raw)  # the calls that name a resource group included
+    lines = [json.loads(line) for line in raw.splitlines()]
+    assert [line.get("tool") for line in lines].count("group_resource_list") == 2
+    last = lines[-1]
+    assert (last["event"], last["mode"], last["evidence"], last["errors"]) == ("collection_run", "http", 10, 0)
+    assert ACTOR not in str(answer.content) and len(ledger.evidence) == 10
 
 
 # ----------------------------------------------------------------------------- redaction, and the hash taken before it

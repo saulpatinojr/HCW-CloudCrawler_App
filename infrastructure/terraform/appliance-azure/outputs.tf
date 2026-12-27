@@ -43,7 +43,7 @@ output "azure_mcp_settings" {
   value       = local.azure_mcp_env
 }
 output "appliance_identity_client_id" {
-  description = "Client id of the appliance's identity (CC_AZMCP_IDENTITY_CLIENT_ID). It holds no Azure role."
+  description = "Client id of the appliance's identity (CC_AZMCP_IDENTITY_CLIENT_ID). It cannot read Azure; its one Azure role, with keep_records, is on the container its records are in."
   value       = azurerm_user_assigned_identity.appliance.client_id
 }
 output "azure_mcp_identity_principal_id" {
@@ -73,6 +73,10 @@ output "sign_in_application_client_id" {
 output "client_application_client_id" {
   description = "Client id scripts/cloud_crawler.py signs people in with; null while the appliance is internal."
   value       = one(azuread_application.client[*].client_id)
+}
+output "records_kept_in" {
+  description = "The storage account that keeps the appliance's records across a restart; null when they are kept in memory only."
+  value       = one(azurerm_storage_account.records[*].name)
 }
 output "reader_scopes" {
   description = "What the Azure MCP identity may read."

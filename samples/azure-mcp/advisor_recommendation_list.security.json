@@ -1,0 +1,47 @@
+{
+  "tool": "advisor_recommendation_list",
+  "arguments": {
+    "subscription": "00000000-0000-0000-0000-000000000001",
+    "category": "Security",
+    "status": "New",
+    "top": 100
+  },
+  "serverInfo": {
+    "name": "Azure MCP Server",
+    "version": "3.0.0+6369a8a7a9822e804f4986f67619dfcd28fc815b"
+  },
+  "protocolVersion": "2026-07-28",
+  "content": "1 recommendations",
+  "structuredContent": {
+    "recommendations": [
+      {
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-hcw-sample-prod/providers/Microsoft.Storage/storageAccounts/hcwsamplestprod01/providers/Microsoft.Advisor/recommendations/00000000-0000-0000-0000-000000000044",
+        "name": "00000000-0000-0000-0000-000000000044",
+        "type": "Microsoft.Advisor/recommendations",
+        "properties": {
+          "category": "Security",
+          "impact": "High",
+          "impactedField": "Microsoft.Storage/storageAccounts",
+          "impactedValue": "hcwsamplestprod01",
+          "recommendationStatus": "New",
+          "lastUpdated": "2026-10-20T06:00:00+00:00",
+          "recommendationTypeId": "00000000-0000-0000-0000-000000000024",
+          "shortDescription": {
+            "problem": "Storage accounts should restrict network access",
+            "solution": "Allow only the networks that need this storage account"
+          },
+          "description": "The account answers requests from every network. Limit it to the networks your applications use.",
+          "potentialBenefits": "Fewer ways in for an attacker",
+          "learnMoreLink": "https://learn.microsoft.com/azure/advisor/advisor-overview",
+          "resourceMetadata": {
+            "resourceId": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-hcw-sample-prod/providers/Microsoft.Storage/storageAccounts/hcwsamplestprod01"
+          },
+          "extendedProperties": {
+            "recommendationSubCategory": "NetworkSecurity"
+          }
+        }
+      }
+    ],
+    "areResultsTruncated": false
+  }
+}

@@ -44,6 +44,7 @@ MANAGED_IDENTITY = Detector(
     version="1.0.0",
     question="Does the resource have a managed identity assigned?",
     parameter_check=check_parameters,
+    parameters=("identityType",),
     readers={
         "microsoft.web/sites": identity_type,
         "microsoft.web/sites/slots": identity_type,

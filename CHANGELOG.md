@@ -11,6 +11,54 @@ once, merge one before rebasing the next.
 
 ## [Unreleased]
 
+### Added
+
+- **The web page does much more.** It offers all fifteen kinds of rule with forms for their values, scope and severity;
+  takes an inventory file (a Resource Graph export, a Terraform state or a plan); edits a draft, replaces or retires a
+  decision, and copies one to and from a file; shows each decision's score over time; downloads a report; filters what
+  was found; and has a Settings page that says how the appliance is set up and what it holds.
+- **Five new detectors:** `https-only`, `tls-minimum`, `customer-managed-key`, `type-allowed` and `name-pattern`. The
+  first three read settings, so they need an uploaded inventory; the last two also answer from a read of Azure.
+- **Four new tools:** `detector_list`, `adr_retire` (for a person), `drift_history` and `report_bundle`. `adr_create`
+  takes `supersedes`, and `drift_list` says until when each verdict counts (`countsUntil`).
+- **A read of Azure now lists the resources in every resource group**, asks Advisor about all five of its categories
+  (not only high-impact reliability), and looks two years ahead for retirements instead of 180 days. It makes more calls, so it takes longer.
+- The report has a `findings.csv`.
+- **The records can be kept across a restart.** `CC_RECORDS_FILE` keeps them in a file on this computer;
+  `CC_RECORDS_BLOB_URL` with `CC_RECORDS_IDENTITY_CLIENT_ID` keeps them in Azure Storage, reached with the appliance's
+  managed identity and never with a key. Records that exist but cannot be read stop the start-up instead of being
+  replaced, and two copies running at once add to each other's records or refuse, but never overwrite. With neither
+  setting they stay in memory, as before.
+- **Azure can be read on a timer.** `CC_READ_EVERY_HOURS` reads the subscriptions in `CC_WEB_SUBSCRIPTION_IDS` every so
+  many hours and checks every accepted decision. Off by default.
+- The deployment has `keep_records` (a storage account without keys, and access for the appliance's identity to its one
+  container) and `read_every_hours`. Both are off by default.
+- `/api/health` says where the records are (`ledger.kept`) and whether the last save failed (`ledger.saveFailed`).
+  `/api/page` also gives `readEveryHours`, `lastTimedRead`, `kept`, `evidenceTtlHours` and `version`.
+- Engine: `InMemoryLedger` has `dump`, `load` and `prune`. When the records are kept, pruning leaves the findings of each
+  decision's last two checks, and drops evidence that expired over a week ago and that nothing kept or open cites.
+
+### Changed
+
+- **A resource that was deleted stops counting** once a later whole reading of its subscription saw its resource group
+  but not the resource, instead of counting until the upload that named it expires. When the whole resource group is
+  gone it still counts until then: a group that is not in the list may also be one the reader may not see.
+- **When Azure may be read in part only, the app says so.** With Reader on some resource groups of a subscription, Azure
+  lists those as if there were no others. The deployment now tells the appliance where that is so
+  (`CC_PARTLY_READ_SUBSCRIPTION_IDS`), and no rule about such a subscription is shown as fully checked.
+- **More answers are `unknown` instead of `supported`:** when no evidence describes a subscription in the decision's scope,
+  and when an uploaded Resource Graph export was cut short by Azure's page limit.
+- A broken rule is also closed when a later reading shows that the problem is no longer there: a deleted resource, an
+  Advisor recommendation that went away. It stays open when what showed it only became too old. Two recommendations about one resource are two problems, each asked about.
+- Anything uploaded that is nested more than 100 levels deep is refused (`too_large`), whatever its kind.
+- A review that a person declined is asked again only when something new breaks.
+- When two uploads disagree on whether a resource is in a decision's scope, the newer one counts.
+- Name filters in a decision's scope ignore letter case, as Azure does. `review_list` gives the newest first.
+- When two copies both changed the same decision, the copy that saves second keeps the saved one and says so
+  (`ledger.changesOverruled` in `/api/health`, and a notice on the page). A save that failed is tried again every
+  minute. Records over 32 MB are refused.
+- `collection_run_azure` answers `overloaded` at once when another read is going, instead of waiting a few seconds first.
+
 ## [0.3.0] - 2026-12-26
 
 Release 0.3.0 of the App edition and of the engine `cloud-crawler-core`. The appliance gets a web page and can be opened

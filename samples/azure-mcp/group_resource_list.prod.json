@@ -1,0 +1,95 @@
+{
+  "tool": "group_resource_list",
+  "arguments": {
+    "subscription": "00000000-0000-0000-0000-000000000001",
+    "resource-group": "rg-hcw-sample-prod"
+  },
+  "serverInfo": {
+    "name": "Azure MCP Server",
+    "version": "3.0.0+6369a8a7a9822e804f4986f67619dfcd28fc815b"
+  },
+  "protocolVersion": "2026-07-28",
+  "content": "13 resources",
+  "structuredContent": {
+    "resources": [
+      {
+        "name": "hcw-sample-sql-01",
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-hcw-sample-prod/providers/Microsoft.Sql/servers/hcw-sample-sqlsrv-01/databases/hcw-sample-sql-01",
+        "type": "microsoft.sql/servers/databases",
+        "location": "centralus"
+      },
+      {
+        "name": "hcw-sample-sql-02",
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-hcw-sample-prod/providers/Microsoft.Sql/servers/hcw-sample-sqlsrv-01/databases/hcw-sample-sql-02",
+        "type": "microsoft.sql/servers/databases",
+        "location": "centralus"
+      },
+      {
+        "name": "hcwsamplestprod01",
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-hcw-sample-prod/providers/Microsoft.Storage/storageAccounts/hcwsamplestprod01",
+        "type": "microsoft.storage/storageaccounts",
+        "location": "centralus"
+      },
+      {
+        "name": "hcw-sample-asp-prod-01",
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-hcw-sample-prod/providers/Microsoft.Web/serverfarms/hcw-sample-asp-prod-01",
+        "type": "microsoft.web/serverfarms",
+        "location": "centralus"
+      },
+      {
+        "name": "hcw-sample-pg-prod-01",
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-hcw-sample-prod/providers/Microsoft.DBforPostgreSQL/flexibleServers/hcw-sample-pg-prod-01",
+        "type": "microsoft.dbforpostgresql/flexibleservers",
+        "location": "centralus"
+      },
+      {
+        "name": "hcw-sample-cosmos-prod-01",
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-hcw-sample-prod/providers/Microsoft.DocumentDB/databaseAccounts/hcw-sample-cosmos-prod-01",
+        "type": "microsoft.documentdb/databaseaccounts",
+        "location": "centralus"
+      },
+      {
+        "name": "hcw-sample-aks-prod-01",
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-hcw-sample-prod/providers/Microsoft.ContainerService/managedClusters/hcw-sample-aks-prod-01",
+        "type": "microsoft.containerservice/managedclusters",
+        "location": "centralus"
+      },
+      {
+        "name": "hcw-sample-vm-prod-01",
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-hcw-sample-prod/providers/Microsoft.Compute/virtualMachines/hcw-sample-vm-prod-01",
+        "type": "microsoft.compute/virtualmachines",
+        "location": "centralus"
+      },
+      {
+        "name": "hcw-sample-pip-prod-01",
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-hcw-sample-prod/providers/Microsoft.Network/publicIPAddresses/hcw-sample-pip-prod-01",
+        "type": "microsoft.network/publicipaddresses",
+        "location": "centralus"
+      },
+      {
+        "name": "hcw-sample-kv-prod-01",
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-hcw-sample-prod/providers/Microsoft.KeyVault/vaults/hcw-sample-kv-prod-01",
+        "type": "microsoft.keyvault/vaults",
+        "location": "centralus"
+      },
+      {
+        "name": "hcw-sample-sqlsrv-01",
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-hcw-sample-prod/providers/Microsoft.Sql/servers/hcw-sample-sqlsrv-01",
+        "type": "microsoft.sql/servers",
+        "location": "centralus"
+      },
+      {
+        "name": "hcw-sample-app-prod-01",
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-hcw-sample-prod/providers/Microsoft.Web/sites/hcw-sample-app-prod-01",
+        "type": "microsoft.web/sites",
+        "location": "eastus2"
+      },
+      {
+        "name": "hcw-sample-redis-01",
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-hcw-sample-prod/providers/Microsoft.Cache/Redis/hcw-sample-redis-01",
+        "type": "Microsoft.Cache/Redis",
+        "location": "centralus"
+      }
+    ]
+  }
+}

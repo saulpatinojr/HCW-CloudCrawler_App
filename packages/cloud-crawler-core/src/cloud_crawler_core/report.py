@@ -1,4 +1,5 @@
-"""The report bundle for one decision's evaluation: `report.md`, `report.json` and `NOT-AN-AUDIT.md`, as text.
+"""The report bundle for one decision's evaluation: `report.md`, `report.json`,
+`findings.csv` and `NOT-AN-AUDIT.md`, as text.
 
 The bundle carries the decision, the findings and the open proposals. Identifiers inside it are the caller's own
 (the report goes back to whoever holds the session), so nothing is redacted here beyond what ingestion already did.
@@ -6,6 +7,8 @@ The bundle carries the decision, the findings and the open proposals. Identifier
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 
 from cloud_crawler_core import __version__
@@ -36,8 +39,38 @@ def bundle(decision: DecisionRecord, result: DriftResult) -> dict[str, str]:
     return {
         "report.md": _markdown(decision, result),
         "report.json": json.dumps(report, indent=2, sort_keys=True) + "\n",
+        "findings.csv": _csv(decision, result),
         "NOT-AN-AUDIT.md": NOT_AN_AUDIT,
     }
+
+
+def _cell(value: object) -> str:
+    """A spreadsheet runs a cell that starts with one of these as a formula, and names are other people's text."""
+    text = "" if value is None else str(value)
+    return f"'{text}" if text.startswith(("=", "+", "-", "@", "\t", "\r")) else text
+
+
+def _csv(decision: DecisionRecord, result: DriftResult) -> str:
+    claims = {c.claimId: c for c in decision.claims}
+    out = io.StringIO()
+    rows = csv.writer(out)
+    rows.writerow(["verdict", "severity", "rule", "resource", "observed", "expected", "reason", "checked"])
+    for f in result.findings:
+        claim = claims.get(f.claimId)
+        rows.writerow(
+            _cell(v)
+            for v in (
+                f.verdict.value,
+                claim.severity.value if claim else None,
+                claim.statement if claim else f.claimId,
+                f.resourceId,
+                json.dumps(f.observed, sort_keys=True),
+                json.dumps(f.expected, sort_keys=True),
+                f.unknownReason,
+                f.evaluatedAt.isoformat(),
+            )
+        )
+    return out.getvalue()
 
 
 def _markdown(decision: DecisionRecord, result: DriftResult) -> str:

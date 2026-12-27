@@ -21,6 +21,9 @@ Thumbs.db
 .npmrc
 .pypirc
 
+# The appliance's own records (CC_RECORDS_FILE), when kept in this folder
+cloud-crawler-records.json*
+
 # Logs and scratch
 *.log
 logs/

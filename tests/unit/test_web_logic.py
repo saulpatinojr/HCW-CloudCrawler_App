@@ -45,7 +45,42 @@ async def _answers() -> dict:
             "drift": await call("drift_list", decisionId=decision_id, latestOnly=True, limit=200),
             "evidence": listed,
             "records": [(await call("evidence_get", evidenceId=e["evidenceId"]))["evidence"] for e in listed],
+            **await _through_the_engine(call),
         }
+
+
+async def _through_the_engine(call) -> dict:
+    """Every rule and every starting point the form has (web/every-rule.mjs), saved, accepted and checked."""
+    subject = {"scope": "subscription", "subscriptionId": SUBSCRIPTION}
+    export = json.loads((ROOT / "samples" / "sample-resource-graph.json").read_text(encoding="utf-8"))
+    added = await call(
+        "evidence_ingest",
+        kind="arg-export",
+        evidenceClass="imported",
+        payload=export,
+        subject=subject,
+        provenance={"sourceType": "upload", "artifactName": "inventory.json"},
+    )
+    made = subprocess.run(
+        [NODE or "node", str(ROOT / "tests" / "unit" / "web" / "every-rule.mjs")],
+        capture_output=True,
+        check=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    saved = []
+    for name, decision in json.loads(made.stdout).items():
+        decision_id = (await call("adr_create", decision=decision))["decisionId"]
+        await call("adr_accept", decisionId=decision_id, actorId=ACTOR)
+        await call("drift_evaluate", decisionId=decision_id)
+        record = await call("adr_get", decisionId=decision_id)
+        drift = await call("drift_list", decisionId=decision_id, latestOnly=True, limit=200)
+        saved.append({"name": name, "sent": decision, "decision": record, "drift": drift})
+    return {
+        "saved": saved,
+        "files": [(await call("evidence_get", evidenceId=added["evidenceId"]))["evidence"]],
+        "detectors": (await call("detector_list"))["detectors"],
+    }
 
 
 @pytest.mark.skipif(NODE is None and not os.environ.get("CI"), reason="needs Node.js")

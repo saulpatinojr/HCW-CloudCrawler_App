@@ -15,6 +15,18 @@ mock_provider "azurerm" {
       principal_id = "00000000-0000-0000-0000-000000000012"
     }
   }
+  mock_resource "azurerm_storage_account" {
+    override_during = plan
+    defaults = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/hcw-sample-rg/providers/Microsoft.Storage/storageAccounts/hcwsamplestrecords"
+    }
+  }
+  mock_resource "azurerm_storage_container" {
+    override_during = plan
+    defaults = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/hcw-sample-rg/providers/Microsoft.Storage/storageAccounts/hcwsamplestrecords/blobServices/default/containers/records"
+    }
+  }
   mock_resource "azurerm_container_app_environment" {
     override_during = plan
     defaults = {
@@ -45,6 +57,8 @@ variables {
   environment                 = "prod"
   sign_in_user_object_ids     = []
   appliance_allowed_ip_ranges = []
+  keep_records                = false
+  read_every_hours            = 0
 }
 
 # The shape of the deployment: two apps, both internal, one copy each, by digest.
@@ -68,7 +82,7 @@ run "two_internal_apps_one_replica_each" {
   }
   assert {
     condition     = azurerm_container_app.appliance.template[0].min_replicas == 1 && azurerm_container_app.appliance.template[0].max_replicas == 1
-    error_message = "the appliance runs exactly one copy (the ledger is in memory)"
+    error_message = "the appliance runs exactly one copy (each works on its own ledger)"
   }
   assert {
     condition     = azurerm_container_app.azure_mcp.template[0].min_replicas == 1 && azurerm_container_app.azure_mcp.template[0].max_replicas == 1
@@ -152,6 +166,10 @@ run "reader_only_and_only_for_azure_mcp" {
   assert {
     condition     = toset(keys(azurerm_role_assignment.reader)) == toset(["/subscriptions/00000000-0000-0000-0000-000000000001", "/subscriptions/00000000-0000-0000-0000-000000000006/resourcegroups/hcw-sample-rg"])
     error_message = "the scopes are the listed ones, lower-cased"
+  }
+  assert {
+    condition     = output.appliance_settings.CC_PARTLY_READ_SUBSCRIPTION_IDS == "00000000-0000-0000-0000-000000000006"
+    error_message = "the appliance is told which subscription it sees only a part of"
   }
 }
 
@@ -467,4 +485,107 @@ run "a_supplied_audience_creates_no_sign_in" {
     condition     = length(azuread_application.sign_in) + length(azuread_service_principal.sign_in) + length(azuread_app_role_assignment.sign_in_user) == 0
     error_message = "the owner's own registration is used as it is"
   }
+}
+
+# Keeping the records, and the timed reading: both off unless asked for.
+run "records_are_in_memory_only_by_default" {
+  command = plan
+  assert {
+    condition     = length(azurerm_storage_account.records) + length(azurerm_storage_container.records) + length(azurerm_storage_management_policy.records) + length(azurerm_role_assignment.records) == 0 && output.records_kept_in == null
+    error_message = "no storage account, and no Azure role for the appliance's identity, unless keep_records is true"
+  }
+}
+
+run "kept_records" {
+  command = plan
+  variables {
+    keep_records = true
+  }
+  assert {
+    condition     = can(regex("^stccappprodsmp[0-9a-f]{6}$", azurerm_storage_account.records[0].name)) && output.records_kept_in == azurerm_storage_account.records[0].name
+    error_message = "the account is named after the deployment, with a suffix that makes it unique"
+  }
+  assert {
+    condition = alltrue([
+      azurerm_storage_account.records[0].account_kind == "StorageV2",
+      azurerm_storage_account.records[0].account_tier == "Standard",
+      azurerm_storage_account.records[0].account_replication_type == "LRS",
+      azurerm_storage_account.records[0].min_tls_version == "TLS1_2",
+      azurerm_storage_account.records[0].https_traffic_only_enabled,
+      !azurerm_storage_account.records[0].shared_access_key_enabled,
+      !azurerm_storage_account.records[0].local_user_enabled,
+      !azurerm_storage_account.records[0].allow_nested_items_to_be_public,
+      azurerm_storage_container.records[0].container_access_type == "private",
+    ])
+    error_message = "one cheap copy, TLS 1.2, no account key, nothing public"
+  }
+  assert {
+    condition     = azurerm_storage_account.records[0].blob_properties[0].versioning_enabled && azurerm_storage_account.records[0].blob_properties[0].delete_retention_policy[0].days == 7 && azurerm_storage_management_policy.records[0].rule[0].actions[0].version[0].delete_after_days_since_creation == 7
+    error_message = "older versions and deleted files are there for a week, and no longer"
+  }
+  assert {
+    condition     = azurerm_storage_account.records[0].resource_group_name == azurerm_resource_group.app.name && azurerm_storage_account.records[0].tags == azurerm_resource_group.app.tags
+    error_message = "it is in the one resource group and carries the seven tags"
+  }
+  assert {
+    condition     = azurerm_role_assignment.records[0].role_definition_name == "Storage Blob Data Contributor" && azurerm_role_assignment.records[0].principal_id == azurerm_user_assigned_identity.appliance.principal_id
+    error_message = "the appliance's identity may read and write its records"
+  }
+  assert {
+    condition     = endswith(azurerm_role_assignment.records[0].scope, "/blobServices/default/containers/records")
+    error_message = "in that one container only, never the account"
+  }
+  assert {
+    condition     = output.appliance_settings.CC_RECORDS_BLOB_URL == "https://${azurerm_storage_account.records[0].name}.blob.core.windows.net/records/ledger.json" && output.appliance_settings.CC_RECORDS_IDENTITY_CLIENT_ID == "00000000-0000-0000-0000-000000000011"
+    error_message = "the appliance is told where, and which identity to use"
+  }
+  assert {
+    condition     = !contains(keys(output.appliance_settings), "CC_READ_EVERY_HOURS")
+    error_message = "keeping the records does not start the timed reading"
+  }
+}
+
+# The longest environment word and region code still make a name Azure accepts.
+run "the_longest_account_name_fits" {
+  command = plan
+  variables {
+    keep_records   = true
+    environment    = "stage"
+    location_short = "sample"
+  }
+  assert {
+    condition     = length(azurerm_storage_account.records[0].name) <= 24
+    error_message = "a storage account name has 24 characters at most"
+  }
+}
+
+run "timed_reading_while_closed" {
+  command = plan
+  variables {
+    read_every_hours = 12
+  }
+  assert {
+    condition     = output.appliance_settings.CC_READ_EVERY_HOURS == "12" && output.appliance_settings.CC_WEB_SUBSCRIPTION_IDS == "00000000-0000-0000-0000-000000000001" && !contains(keys(output.appliance_settings), "CC_WEB_CLIENT_ID")
+    error_message = "it reads the subscriptions the identity may read, with no web page needed"
+  }
+  assert {
+    condition     = !contains(keys(output.appliance_settings), "CC_PARTLY_READ_SUBSCRIPTION_IDS")
+    error_message = "a subscription that is read whole is not called partly read"
+  }
+}
+
+run "half_an_hour_is_refused" {
+  command = plan
+  variables {
+    read_every_hours = 0.5
+  }
+  expect_failures = [var.read_every_hours]
+}
+
+run "more_than_a_week_is_refused" {
+  command = plan
+  variables {
+    read_every_hours = 169
+  }
+  expect_failures = [var.read_every_hours]
 }

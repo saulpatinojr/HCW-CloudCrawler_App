@@ -744,7 +744,11 @@ def test_with_sign_in_off_the_typed_actor_still_works_as_before(quiet_env, wave_
 def test_tool_metadata_is_unchanged_by_sign_in(app, signer, run_mcp):
     async def body(client):
         tools = (await client.list_tools()).tools
-        assert {t.name for t in tools if t.meta["caller"] == "human"} == {"adr_accept", "review_decide"}
+        assert {t.name for t in tools if t.meta["caller"] == "human"} == {
+            "adr_accept",
+            "adr_retire",
+            "review_decide",
+        }
         assert all(t.meta["callsAzure"] is False for t in tools)
         accept = next(t for t in tools if t.name == "adr_accept")
         assert accept.input_schema["required"] == ["decisionId"]  # actorId is optional when the token supplies it

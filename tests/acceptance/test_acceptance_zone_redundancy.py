@@ -30,7 +30,11 @@ async def scenario(client: Client, sample_decision: dict, sample_export: dict) -
     names = {t.name for t in tools.tools}
     assert {"adr_create", "adr_accept", "evidence_ingest", "drift_evaluate", "review_decide"} <= names
     assert all((t.meta or {}).get("callsAzure") is False for t in tools.tools)
-    assert {t.name for t in tools.tools if t.meta["caller"] == "human"} == {"adr_accept", "review_decide"}
+    assert {t.name for t in tools.tools if t.meta["caller"] == "human"} == {
+        "adr_accept",
+        "adr_retire",
+        "review_decide",
+    }
     assert client.server_info is not None and client.server_info.name == "cloud-crawler"
 
     created = await client.call_tool("adr_create", {"decision": sample_decision})

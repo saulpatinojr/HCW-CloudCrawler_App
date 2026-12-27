@@ -665,8 +665,13 @@ def test_collect_over_http_ingests_every_result_as_a_managed_identity_observatio
             return await collect(host, ledger, subscription_id=SUBSCRIPTION, actor_hash="sha256:abc", now=NOW)
 
     run = asyncio.run(run())
-    assert run.summary == {"evidence": 5, "rows": 7, "errors": 0} and run.identityMode is IdentityMode.MANAGED_IDENTITY
-    assert [s.tool for s in run.sources] == [tool for tool, _ in standard_sequence(SUBSCRIPTION, NOW)]
+    assert (
+        run.summary == {"evidence": 10, "rows": 24, "errors": 0} and run.identityMode is IdentityMode.MANAGED_IDENTITY
+    )
+    assert [s.tool for s in run.sources] == [
+        *(tool for tool, _ in standard_sequence(SUBSCRIPTION, NOW)),
+        "group_resource_list",
+    ]
     assert all(tool in ALLOWED_TOOLS for tool in fake_azmcp.methods if tool not in {"initialize", "tools/call"})
     for record in ledger.evidence.values():
         assert record.kind.value == "azure-mcp-result" and record.evidenceClass.value == "observed"
@@ -686,15 +691,19 @@ def test_one_tool_failing_in_the_middle_is_recorded_by_code_and_the_run_goes_on(
             return await collect(host, ledger, subscription_id=SUBSCRIPTION, now=NOW)
 
     run = asyncio.run(run())
-    assert run.errors == ["server_timeout", "server_unreachable", "server_auth"]
-    assert [s.status for s in run.sources] == ["ok", "server_timeout", "server_unreachable", "server_auth", "ok"]
-    # exactly the two observations that were made are in the ledger; nothing stands in for the three that were not
-    assert run.summary["evidence"] == 2 == len(ledger.evidence)
+    failed = ["server_timeout", "server_unreachable", "server_auth"]
+    # the groups were not read, so what is in them could not be asked: that is said too, without a call
+    assert run.errors == [*failed, "tool_error"]
+    assert [s.status for s in run.sources] == ["ok", *failed, *["ok"] * 5, "tool_error"]
+    assert run.sources[-1].tool == "group_resource_list" and run.sources[-1].evidenceIds == []
+    # exactly the six observations that were made are in the ledger; nothing stands in for the four that were not
+    assert run.summary["evidence"] == 6 == len(ledger.evidence)
     assert sorted(e.provenance.tool for e in ledger.evidence.values()) == [
+        *["advisor_recommendation_list"] * 4,
         "policy_assignment_list",
         "subscription_list",
     ]
-    assert fake_azmcp.methods == ["initialize"] + ["tools/call"] * 5  # five calls, none sent twice
+    assert fake_azmcp.methods == ["initialize"] + ["tools/call"] * 9  # nine calls, none sent twice
 
 
 def test_two_runs_on_one_host_take_turns(http_host, fake_azmcp):

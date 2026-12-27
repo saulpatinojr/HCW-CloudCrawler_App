@@ -4,7 +4,7 @@
 | --- | --- |
 | `docker/Dockerfile` | The appliance image: hash-pinned runtime set, engine and application as source trees, uid 10001, pip removed, health check on `/api/health`. |
 | `docker/versions.env` | The base image tag and digest every `FROM` must match. The Dockerfile writes the same digest out in full on each `FROM` line, so when you change one, change the other in the same pull request. `scripts/check-versions.sh` (run by the `lint` job of `ci.yml` and by `make lint`) fails when they disagree. |
-| `terraform/appliance-azure/` | The deployment code for Azure Container Apps ([ADR 0008](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0008-hosted-run-on-container-apps-with-azure-mcp-over-http/), decision 6): one environment, two container apps with internal ingress only, two managed identities, Reader for the Azure MCP identity on the scopes the owner lists, and the Azure MCP server's app registration with its one application role. No password, certificate or stored secret. |
+| `terraform/appliance-azure/` | The deployment code for Azure Container Apps ([ADR 0008](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0008-hosted-run-on-container-apps-with-azure-mcp-over-http/), decision 6): one environment, two container apps with internal ingress only, two managed identities, Reader for the Azure MCP identity on the scopes the owner lists, the Azure MCP server's app registration with its one application role, and, when asked for, a storage account that keeps the appliance's records. No password, certificate or stored secret. |
 | `terraform/appliance-azure/cleanup.ps1` | Removes everything that folder deployed, and checks with Azure and Entra that it is gone. See "Remove a deployment" below. |
 | `terraform/appliance-azure/azure-mcp-args.json` | What the Azure MCP container is started with. A copy of `http_server_args()` in `src/cloud_crawler_appliance/mcp_host/contract.py`; `tests/unit/test_terraform_appliance.py` fails when they differ. Change `contract.py` first. |
 
@@ -17,14 +17,14 @@ findings without a fix are recorded in `.trivyignore.yaml` at the repository roo
 No Dockerfile reads those two lines; `scripts/check-versions.sh` holds the Terraform default `azure_mcp_image_ref` to
 them, so change the two together.
 
-**Applied once, to a development environment, on 2026-12-26** (`VALIDATION.md`). CI formats, validates and tests the
+**Applied to one development environment on 2026-12-26, and updated there to version 0.3.0 the same day** (`VALIDATION.md`). CI formats, validates and tests the
 Terraform with stand-ins for Azure (`terraform` job of `ci.yml`), with no sign-in. `terraform apply` is the owner's
 step, after reading the plan:
 [Deploy to Azure](https://docs.hybridcloudworks.com/apps/cloud-crawler/deploy-to-azure/). The image is published by `.github/workflows/publish-images.yml`
 (README, "Releasing the image").
 
 Not here yet: the settings for the on-behalf-of flow (forwarding a person's own
-token), a virtual network, and a database for the ledger. Nothing in this folder names a tenant, subscription, region,
+token) and a virtual network. Nothing in this folder names a tenant, subscription, region,
 resource group or DNS name.
 
 ## Use a deployment from your computer
@@ -45,6 +45,24 @@ address. Open it in a browser and choose **Sign in with Microsoft**. It exists f
 A home address changes now and then. The command then says "Refused (403)": repeat steps 1 and 2. To close it again,
 remove the line and apply.
 
+## Keep the records, and read on a timer
+
+Both are off until you turn them on, in `terraform/appliance-azure/terraform.tfvars`; then plan and apply as before.
+
+- `keep_records = true` keeps decisions, answers, findings and evidence across restarts and updates. It adds one storage
+  account to the resource group. The account has no key; only the appliance's own identity can read or write the one
+  container the records are in. Older versions stay for a week, in case something has to be undone.
+  The records made before you turn it on were in memory only, so the restart that turns it on starts with none.
+  **Turning it off again deletes the account and the records in it.** So does changing `environment`, `location`,
+  `location_short` or `tenant_id`, because the account is named after them. Save your decisions to files on the web
+  page first (Decisions, "Save to a file").
+- `read_every_hours = 12` reads your subscriptions every 12 hours and checks every accepted decision. What was read
+  counts for 24 hours, so choose less than 24.
+
+To see that it works, open `/api/health` on the appliance's address: `kept` should be `azure-storage` and `saveFailed`
+`false`. On the first start Azure can take some minutes to let the new identity in. The appliance keeps trying for a
+minute and a half, and is then started again by Azure, so a few restarts right after the change are normal.
+
 ## Remove a deployment
 
 In PowerShell 7, on the computer that made the deployment (the record of what was created, `terraform.tfstate`, is
@@ -54,6 +72,7 @@ there), signed in with `az login`:
 2. See what would be removed, changing nothing: `./cleanup.ps1 -Preview`
 3. Remove it: `./cleanup.ps1`, then type the resource group's name when asked. `./cleanup.ps1 -Yes` does not ask.
 
+If the deployment keeps its records, they are deleted with it.
 It ends with `All <number> items are gone.` It works only from Terraform's record, so it cannot remove anything else. It
 does not touch the published image on Docker Hub, and it cannot be undone. If it stops part-way, run it again:
 it keeps a note of what it still has to check (`cleanup-pending.json`, never committed) and finishes that.

@@ -5,7 +5,8 @@ Removes everything this folder deployed, then checks that nothing is left.
 
 .DESCRIPTION
 Works only from Terraform's own record of what it created (terraform.tfstate in this folder), so it can never remove
-something else. It removes the resource group and everything Terraform put in it, the Reader assignments, and both app
+something else. It removes the resource group and everything Terraform put in it (the kept records
+included), the role assignments, and both app
 registrations, and then empties those registrations out of the directory's recycle bin, where Entra would otherwise
 keep them for 30 days. It ends by asking Azure and Entra whether each one is really gone.
 
@@ -102,6 +103,9 @@ try {
             Write-Host "  $($item.type)  $name"
         }
     }
+    if ($created | Where-Object type -EQ 'azurerm_storage_account') {
+        Write-Host "`nIncluded: the appliance's kept records (decisions, answers, findings and evidence). They are deleted for good."
+    }
     if ($note) {
         Write-Host "`nAn earlier run could not confirm these, so they are finished and checked again:`n"
         foreach ($item in $note.items) { Write-Host "  $($item.kind)  $($item.name)" }
@@ -180,7 +184,7 @@ foreach ($item in $toConfirm.Values) {
         # The role assignment's own id, looked for among the assignments that still exist on its scope.
         $found = az role assignment list --subscription $subscription --scope $item.scope --query "[?name=='$($item.name)'] | length(@)" -o tsv 2>&1
         # A scope that no longer exists has no assignments either. Any other error leaves it unconfirmed.
-        if ($LASTEXITCODE -and "$found" -match 'ResourceGroupNotFound|ScopeNotFound') { continue }
+        if ($LASTEXITCODE -and "$found" -match 'ResourceGroupNotFound|ResourceNotFound|ScopeNotFound') { continue }
         if ($LASTEXITCODE -or "$found" -ne '0') { $left += "role assignment on $($item.scope) (answer: $found)" }
     }
 }

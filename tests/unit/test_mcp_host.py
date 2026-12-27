@@ -44,7 +44,7 @@ def test_server_params_pin_and_strip_azure_variables():
 
 def test_recorded_host_matches_arguments_and_wildcards():
     host = RecordedAzureMcpHost.from_directory(RECORDINGS)
-    assert len(host.recordings) == 5
+    assert len(host.recordings) == 11
 
     async def run():
         groups = await host.call("group_list", {"subscription": SUBSCRIPTION})
@@ -56,6 +56,7 @@ def test_recorded_host_matches_arguments_and_wildcards():
                 "subscription": SUBSCRIPTION,
                 "sub-category": "ServiceUpgradeAndRetirement",
                 "retirement-date": "le:2099-01-01",
+                "top": 100,
             },
         )
         assert len(retirement.structured["recommendations"]) == 1
@@ -121,33 +122,44 @@ def test_evidence_from_result_hashes_parameters_and_names_the_tool():
     assert unparsed.payload == {"content": "no structured content"} and unparsed.subject.scope.value == "tenant"
 
 
-def test_standard_sequence_names_five_read_only_calls():
+def test_standard_sequence_names_read_only_calls_and_asks_every_advisor_category():
     sequence = standard_sequence(SUBSCRIPTION, NOW)
     assert [tool for tool, _ in sequence] == [
         "subscription_list",
         "group_list",
-        "advisor_recommendation_list",
-        "advisor_recommendation_list",
+        *["advisor_recommendation_list"] * 6,
         "policy_assignment_list",
     ]
-    assert all(tool in ALLOWED_TOOLS for tool, _ in sequence)
-    assert sequence[3][1]["retirement-date"] == "le:2027-04-19"
+    assert all(tool in ALLOWED_TOOLS for tool, _ in sequence) and "group_resource_list" in ALLOWED_TOOLS
+    assert [arguments["category"] for _, arguments in sequence[2:7]] == [
+        "HighAvailability",
+        "Security",
+        "Cost",
+        "Performance",
+        "OperationalExcellence",
+    ]
+    assert all(a["status"] == "New" and "impact" not in a for _, a in sequence[2:7])
+    assert all(a["top"] == 100 for _, a in sequence[2:8])
+    assert sequence[7][1]["retirement-date"] == "le:2028-10-20"  # 730 days
 
 
 def test_collect_ingests_every_result_and_records_failures():
     ledger = InMemoryLedger()
     host = RecordedAzureMcpHost.from_directory(RECORDINGS)
     run = asyncio.run(collect(host, ledger, subscription_id=SUBSCRIPTION, actor_hash="sha256:abc", now=NOW))
-    assert run.summary == {"evidence": 5, "rows": 7, "errors": 0} and run.errors == []
-    assert len(ledger.evidence) == 5 and all(e.collectionRunId == run.runId for e in ledger.evidence.values())
-    assert [s.tool for s in run.sources] == [tool for tool, _ in standard_sequence(SUBSCRIPTION, NOW)]
+    assert run.summary == {"evidence": 10, "rows": 24, "errors": 0} and run.errors == []
+    assert len(ledger.evidence) == 10 and all(e.collectionRunId == run.runId for e in ledger.evidence.values())
+    assert [s.tool for s in run.sources] == [
+        *(tool for tool, _ in standard_sequence(SUBSCRIPTION, NOW)),
+        "group_resource_list",
+    ]
     assert run.scope.subscriptionId == SUBSCRIPTION and run.trigger == "operator"
     # a subscription nothing was recorded for: every call but subscription_list fails, the run says so by code
     failing = asyncio.run(
         collect(host, InMemoryLedger(), subscription_id="00000000-0000-0000-0000-000000000009", now=NOW)
     )
-    assert failing.summary["evidence"] == 1 and failing.errors == ["no_recording"] * 4
-    assert [s.status for s in failing.sources] == ["ok"] + ["no_recording"] * 4
+    assert failing.summary["evidence"] == 1 and failing.errors == ["no_recording"] * 8 + ["tool_error"]
+    assert [s.status for s in failing.sources] == ["ok"] + ["no_recording"] * 8 + ["tool_error"]
 
 
 def test_observed_ttl_setting_reaches_observed_evidence():
@@ -198,7 +210,7 @@ def test_observed_ttl_setting_reaches_observed_evidence():
     _asyncio.run(run())
     observed = [e for e in ledger.evidence.values() if e.evidenceClass.value == "observed"]
     imported = [e for e in ledger.evidence.values() if e.evidenceClass.value == "imported"]
-    assert len(observed) == 6 and all(e.expiresAt - e.retrievedAt == timedelta(hours=2) for e in observed)
+    assert len(observed) == 11 and all(e.expiresAt - e.retrievedAt == timedelta(hours=2) for e in observed)
     assert len(imported) == 1 and imported[0].expiresAt - imported[0].retrievedAt == timedelta(days=7)
 
 

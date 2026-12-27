@@ -132,6 +132,22 @@ variable "appliance_allowed_ip_ranges" {
   }
 }
 
+variable "keep_records" {
+  type        = bool
+  description = "true keeps the appliance's records (decisions, answers, findings, redacted evidence) in a storage account, so a restart or an update does not lose them. false (the default) keeps them in memory only. Going back from true to false deletes the storage account and the records in it, and so does changing environment, location, location_short or tenant_id, because the account is named after them. Save your decisions to files on the web page first."
+  default     = false
+}
+
+variable "read_every_hours" {
+  type        = number
+  description = "Read the subscriptions in reader_scopes every this many hours and check every accepted decision, without anyone asking. 0 (the default) is off; 168 is a week. What was read counts for 24 hours, so with that or more in between, verdicts are \"unknown\" until the next read."
+  default     = 0
+  validation {
+    condition     = var.read_every_hours >= 0 && var.read_every_hours <= 168 && floor(var.read_every_hours) == var.read_every_hours
+    error_message = "read_every_hours must be a whole number from 0 (off) to 168."
+  }
+}
+
 variable "tags" {
   type        = map(string)
   description = "Extra tags for every resource that takes tags; a tag named here replaces the default of the same name (main.tf, local.tags)."

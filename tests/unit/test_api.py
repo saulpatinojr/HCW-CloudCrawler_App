@@ -23,7 +23,15 @@ def test_health_is_flat(client):
     assert body["production"] is False and body["asOf"].endswith("Z")
     assert body["engine"]["detectors"] == sorted(DETECTORS) and "zone-redundancy" in DETECTORS
     assert body["mcp"] == {"path": "/mcp", "protocolVersion": "2026-07-28", "stateless": True}
-    assert body["ledger"] == {"decisions": 0, "evidence": 0, "openContradictions": 0, "openProposals": 0}
+    assert body["ledger"] == {
+        "decisions": 0,
+        "evidence": 0,
+        "openContradictions": 0,
+        "openProposals": 0,
+        "kept": "memory",
+        "saveFailed": False,
+        "changesOverruled": 0,
+    }
     assert body["limits"]["maxRows"] == 5000
 
 

@@ -43,14 +43,14 @@ def test_the_live_shape_gives_the_same_rows_as_structured_content(recordings_dir
     live, ledger = run(
         as_live(RecordedAzureMcpHost.from_directory(recordings_dir), lambda recording: wrapped(recording.structured))
     )
-    assert live.summary == structured.summary == {"evidence": 5, "rows": 7, "errors": 0}
+    assert live.summary == structured.summary == {"evidence": 10, "rows": 24, "errors": 0}
     assert [s.itemCount for s in live.sources] == [s.itemCount for s in structured.sources]
-    assert len(ledger.evidence) == 5
+    assert len(ledger.evidence) == 10
 
 
 def test_an_answer_no_row_can_be_read_from_is_an_error_not_an_empty_success(recordings_dir):
     result, ledger = run(as_live(RecordedAzureMcpHost.from_directory(recordings_dir), lambda _: "2 resource groups"))
-    assert result.errors == ["tool_error"] * 5 and {s.status for s in result.sources} == {"tool_error"}
+    assert result.errors == ["tool_error"] * 10 and {s.status for s in result.sources} == {"tool_error"}
     assert len(ledger.evidence) == 0
 
 

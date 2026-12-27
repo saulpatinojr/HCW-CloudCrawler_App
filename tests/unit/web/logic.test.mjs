@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  headline, kindOf, matching, missingLists, names, newDecision, newestRuns, policyChoices, readingProblem, readings,
-  refusalText, rulesOf, unanswered,
+  csv, fileKind, filesOf, headline, kindOf, linkOf, matching, missingLists, names, newestRuns, policyChoices, readingProblem, readings,
+  refusalText, rulesOf, sorted, suggestions, textOf, trend, unanswered, valuesOf,
 } from "../../../src/cloud_crawler_appliance/web/files/logic.js";
 
 const real = JSON.parse(readFileSync(process.env.CC_ANSWERS, "utf8"));
@@ -17,9 +17,14 @@ test("the three rules of the sample decision, from the tools' own answers", () =
 });
 
 test("every list a run brings back is recognised, and one that is missing is named", () => {
-  assert.deepEqual(real.records.map(kindOf).sort(), ["group", "policy", "recommendation", "retirement", "subscription"]);
+  assert.deepEqual(real.records.map(kindOf).sort(), ["group", "policy", ...Array(5).fill("recommendation"), "resource", "retirement", "subscription"]);
   assert.deepEqual(missingLists(real.records), []);
-  assert.deepEqual(missingLists(real.records.filter((r) => kindOf(r) !== "retirement")), ["The retirements list"]);
+  assert.deepEqual(missingLists(real.records.filter((r) => kindOf(r) !== "retirement")), ["The retirements list did not come back"]);
+  const one = real.records.findIndex((r) => kindOf(r) === "recommendation");
+  assert.deepEqual(missingLists(real.records.toSpliced(one, 1)), ["Some kinds of recommendation did not come back"]);
+  const cut = structuredClone(real.records);
+  cut.find((r) => kindOf(r) === "resource").payload.truncated = true;
+  assert.deepEqual(missingLists(cut), ["The list of resources is not complete"]);
 });
 
 test("readings are in plain words, found by any of them, and listed once", () => {
@@ -42,11 +47,17 @@ test("a rule nothing answered is not known, whatever the others say", () => {
   assert.match(rulesOf(real.decision, mixed)[0].why, /^Azure Advisor has 2 open\. Part of it could not be checked\.$/);
 });
 
-test("a rule judged on a reading older than it allows is not known", () => {
-  const read = new Map(real.evidence.map((e) => [e.evidenceId, e.retrievedAt]));
-  const at = (hours) => rulesOf(real.decision, real.drift, read, Date.parse(real.evidence[0].retrievedAt) + hours * 3600000).map((r) => r.word);
+test("a rule is not known once the first of its readings has run out", () => {
+  const read = Date.parse(real.evidence[0].retrievedAt);
+  const at = (hours, drift = real.drift) => rulesOf(real.decision, drift, read + hours * 3600000).map((r) => r.word);
   assert.deepEqual(at(23), ["Broken", "Broken", "Holds"]);
   assert.deepEqual(at(25), ["Not known", "Not known", "Not known"]);
+  assert.deepEqual(at(25, { ...real.drift, findings: [] }), ["Not known", "Not known", "Not known"]); // however few findings came along
+  // a rule that takes readings of a week is still not answered from one of Azure that counts for a day
+  const week = real.saved.find((s) => s.name === "region-allowed");
+  const { claimId } = week.decision.claims.at(-1);
+  assert.equal(week.decision.evidenceRequirements.at(-1).maxAgeHours, 168);
+  assert.ok(Date.parse(week.drift.countsUntil[claimId]) <= read + 24.1 * 3600000);
 });
 
 test("what a reading could not get is said", () => {
@@ -62,6 +73,7 @@ test("headlines", () => {
   assert.equal(of("contradicted", "unknown", "supported"), "One rule is broken, and one rule could not be checked");
   assert.equal(of("unknown", "unknown", "supported"), "Two rules could not be checked");
   assert.equal(of("supported", "not-applicable"), "Everything checked matches your rules");
+  assert.equal(of("not-applicable", "not-applicable"), "Nothing was found that your rules are about");
   assert.equal(headline([]), "No rules to check yet");
 });
 
@@ -80,8 +92,6 @@ test("only a policy assigned to a subscription can be made a rule", () => {
   const higher = structuredClone(real.records.filter((r) => kindOf(r) === "policy"));
   higher[0].payload.rows[0].scope = "/providers/microsoft.management/managementgroups/hcw-sample";
   assert.deepEqual(policyChoices(higher), []);
-  const made = newDecision({ name: "n", subscriptions: ["s"], advisor: true, retirement: true, policy: choice });
-  assert.deepEqual(made.claims.map((c) => c.detectorId), ["advisor-findings", "retirement-exposure", "policy-assignment-present"]);
 });
 
 test("names and refusals", () => {
@@ -90,4 +100,61 @@ test("names and refusals", () => {
   assert.equal(names([]), "");
   assert.equal(refusalText("Error executing tool x: invalid_state: the proposal is approved, not open"), "The proposal is approved, not open.");
   assert.equal(refusalText(""), "The app refused, without saying why.");
+});
+
+test("a resource an added file describes is listed once, with what the file says", () => {
+  const all = readings([...real.files, ...real.records]);
+  const ids = all.filter((r) => r.kind === "resource").map((r) => r.id.toLowerCase());
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(all.some((r) => r.kind === "resource" && r.tags && Object.keys(r.tags).length));
+  const hints = suggestions(all);
+  assert.equal(hints.regions[0], "centralus"); // the most common first
+  assert.ok(hints.tags.length && hints.types.length && hints.skus.length && hints.groups.length === 2);
+});
+
+test("a recommendation about a retirement is listed as the retirement, not twice", () => {
+  const all = readings(real.records);
+  const [gone] = all.filter((r) => r.kind === "retirement");
+  assert.ok(!all.some((r) => r.kind === "recommendation" && r.id === gone.id && r.text === gone.text));
+});
+
+test("filters, order and the values a filter offers", () => {
+  const all = readings(real.records);
+  const high = matching(all, "recommendation", "", { impact: "High", category: "" });
+  assert.ok(high.length && high.every((r) => r.impact === "High"));
+  assert.deepEqual(valuesOf([{ a: "b" }, { a: "B" }, { a: "a" }, {}], "a"), ["a", "B"]);
+  const impacts = sorted(all, "").filter((r) => r.kind === "recommendation").map((r) => r.impact);
+  assert.deepEqual(impacts, [...impacts].sort((a, b) => ["High", "Medium", "Low"].indexOf(a) - ["High", "Medium", "Low"].indexOf(b)));
+  assert.equal(sorted(all, "name").length, all.length);
+});
+
+test("a spreadsheet never runs what a name says", () => {
+  const [head, line] = csv([{ label: "Resource", text: '=HYPERLINK("x")', note: "a,b", where: "-1" }]).split("\r\n");
+  assert.match(head, /^"Kind","What"/);
+  assert.ok(line.startsWith(`"Resource","'=HYPERLINK(""x"")","a,b","'-1"`));
+});
+
+test("only Microsoft's own https pages become links", () => {
+  assert.equal(linkOf("https://learn.microsoft.com/azure"), "https://learn.microsoft.com/azure");
+  for (const bad of ["javascript:alert(1)", "http://learn.microsoft.com/", "https://microsoft.com.example.test/", "https://notmicrosoft.com/", "", undefined]) assert.equal(linkOf(bad), null, String(bad));
+});
+
+test("files: what they are, how they are read, and when they stop counting", () => {
+  assert.equal(fileKind([]), "arg-export");
+  assert.equal(fileKind({ data: [] }), "arg-export");
+  assert.equal(fileKind({ version: 4, resources: [] }), "tf-state");
+  assert.equal(fileKind({ resource_changes: [] }), "tf-plan");
+  for (const no of [null, {}, "x", 3]) assert.equal(fileKind(no), null);
+  assert.equal(textOf(new Uint8Array([0xef, 0xbb, 0xbf, 0x7b, 0x7d])), "{}");
+  assert.equal(textOf(new Uint8Array([0xff, 0xfe, 0x7b, 0, 0x7d, 0])), "{}");
+  const file = { kind: "arg-export", expiresAt: "2026-12-26T00:00:00Z" };
+  assert.equal(filesOf([file, { kind: "azure-mcp-result" }], Date.parse("2026-12-25T00:00:00Z")).length, 1);
+  assert.equal(filesOf([file], Date.parse("2026-12-27T00:00:00Z")).length, 0);
+});
+
+test("the line of past scores leaves a gap where nothing could be scored", () => {
+  const past = [100, null, 50, 0].map((score, i) => ({ evaluatedAt: `2026-12-2${i}T00:00:00Z`, summary: { score } }));
+  const { path, points } = trend(past, 300, 100);
+  assert.equal(path, "M0.0 0.0M200.0 50.0L300.0 100.0");
+  assert.deepEqual(points.map((p) => p.score), [100, 50, 0]);
 });

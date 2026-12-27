@@ -4,7 +4,8 @@ The shapes are the server's result records on the `release/azure/3.x` branch (re
 `RecommendationListResult {recommendations, areResultsTruncated}` whose rows are `Recommendation {id, name, type,
 properties}` with camelCase `RecommendationProperties` (the metadata join adds `extendedProperties.retirementDate`,
 `retirementFeatureName` and `recommendationSubCategory`); the Policy `PolicyAssignmentListCommandResult
-{assignments}`; `SubscriptionListCommandResult {subscriptions}`; the Group `Result {groups}`. Camel-case names come
+{assignments}`; `SubscriptionListCommandResult {subscriptions}`; the Group `Result {groups}` and `{resources}`
+(`{id, name, type, location}`, seen against real Azure on 2026-12-26). Camel-case names come
 from the servers' `JsonSerializerContext` naming policy. A payload that lacks the tool's root key is not an error:
 the record is stored redacted and unparsed, and no detector reads it.
 """
@@ -13,17 +14,25 @@ from __future__ import annotations
 
 from typing import Any
 
-from cloud_crawler_core.models import AdvisorRecommendationRow, PolicyAssignmentRow, ResourceGroupRow, SubscriptionRow
+from cloud_crawler_core.models import (
+    AdvisorRecommendationRow,
+    ListedResourceRow,
+    PolicyAssignmentRow,
+    ResourceGroupRow,
+    SubscriptionRow,
+)
 from cloud_crawler_core.normalize.resource_graph import IngestionError, _segment
 
 SUBSCRIPTION_LIST = "subscription_list"
 GROUP_LIST = "group_list"
+GROUP_RESOURCE_LIST = "group_resource_list"
 ADVISOR_RECOMMENDATION_LIST = "advisor_recommendation_list"
 POLICY_ASSIGNMENT_LIST = "policy_assignment_list"
 
 ROOT_KEYS: dict[str, str] = {
     SUBSCRIPTION_LIST: "subscriptions",
     GROUP_LIST: "groups",
+    GROUP_RESOURCE_LIST: "resources",
     ADVISOR_RECOMMENDATION_LIST: "recommendations",
     POLICY_ASSIGNMENT_LIST: "assignments",
 }
@@ -86,6 +95,24 @@ def parse_groups(rows: list[Any]) -> list[ResourceGroupRow]:
     return out
 
 
+def parse_listed_resources(rows: list[Any]) -> list[ListedResourceRow]:
+    out = []
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict) or not all(_str(row.get(k)) for k in ("id", "type", "name")):
+            raise IngestionError("invalid_request", f"resource row {index} lacks id, type or name")
+        out.append(
+            ListedResourceRow(
+                id=row["id"].lower(),
+                type=row["type"].lower(),
+                name=row["name"],
+                location=_lower(row.get("location")),
+                resourceGroup=_group_of(row["id"]),
+                subscriptionId=_subscription_of(row["id"]),
+            )
+        )
+    return out
+
+
 def parse_advisor_recommendations(rows: list[Any]) -> list[AdvisorRecommendationRow]:
     out = []
     for index, row in enumerate(rows):
@@ -117,6 +144,9 @@ def parse_advisor_recommendations(rows: list[Any]) -> list[AdvisorRecommendation
                 solution=_str(short.get("solution")),
                 dismissReason=_str(properties.get("recommendationDismissReason")),
                 lastUpdated=_str(properties.get("lastUpdated")),
+                description=_str(properties.get("description")),
+                benefits=_str(properties.get("potentialBenefits")),
+                learnMoreLink=_str(properties.get("learnMoreLink")),
             )
         )
     return out
@@ -145,6 +175,7 @@ def parse_policy_assignments(rows: list[Any]) -> list[PolicyAssignmentRow]:
 PARSERS = {
     SUBSCRIPTION_LIST: parse_subscriptions,
     GROUP_LIST: parse_groups,
+    GROUP_RESOURCE_LIST: parse_listed_resources,
     ADVISOR_RECOMMENDATION_LIST: parse_advisor_recommendations,
     POLICY_ASSIGNMENT_LIST: parse_policy_assignments,
 }

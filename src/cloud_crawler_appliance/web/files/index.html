@@ -27,62 +27,82 @@
 <div class="who"><span id="who"></span><button type="button" id="sign-out">Sign out</button></div>
 </div>
 <nav aria-label="Main">
-<a href="#overview">Overview</a><a href="#found">What it found</a><a href="#decisions">Decisions</a><a href="#reviews">Reviews<span id="waiting"></span></a>
+<a href="#overview">Overview</a><a href="#found">What it found</a><a href="#decisions">Decisions</a><a href="#reviews">Reviews<span id="waiting"></span></a><a href="#settings">Settings</a>
 </nav>
 </header>
 
 <main class="page">
-<p id="problem" class="note bad" role="alert" hidden></p>
+<div class="notices"><p id="problem" class="note bad" role="alert" hidden></p><p id="done" class="note ok" role="status" hidden></p>
+<p id="unsaved" class="note bad" role="alert" hidden>The last change is not saved yet: the place the records are kept in did not take it. The app tries again every minute. Until it succeeds a restart would lose the change, so save your decisions to a file.</p>
+<p id="overruled" class="note bad" role="alert" hidden>Two copies of the app ran at once, as happens during an update, and people changed the same decision or review in both. The change that was stored first counts. Check that your decisions and reviews are as you want them.</p></div>
 
 <section id="overview">
 <div class="head">
 <div><h1 id="headline">Loading</h1><p id="last-read" class="soft" aria-live="polite"></p></div>
-<button type="button" id="read" class="main">Read Azure now</button>
+<div class="row"><div id="read-what"></div><button type="button" id="read" class="main">Read Azure now</button></div>
 </div>
 <ul id="missing" class="missing" hidden></ul>
-<div id="checks"></div>
+<div id="tiles" class="tiles"></div>
 <div id="next"></div>
-<p class="soft small">Records are kept only while the app is running. A restart or an update clears them, and you read Azure again. This page is a check on your own decisions, not an audit.</p>
+<div id="checks"></div>
+<p id="kept" class="soft small"></p>
 </section>
 
 <section id="found" hidden>
+<div class="head">
 <div><h1>What it found</h1><p class="soft" data-last-read></p></div>
+<button type="button" id="download-rows">Download this list</button>
+</div>
+<details id="files" class="card">
+<summary>Add an inventory file<span id="file-count"></span></summary>
+<div id="files-body" class="stack inner"></div>
+</details>
+<div id="kinds" class="kinds" role="group" aria-label="Show"></div>
 <div class="filters">
 <label for="search">Search<input type="search" id="search" placeholder="A name or a word" autocomplete="off"></label>
-<div id="kinds" class="kinds" role="group" aria-label="Show"></div>
+<div id="narrow" class="filters"></div>
 </div>
 <div class="card scroll">
-<table>
+<table class="found">
 <thead><tr><th scope="col">Kind</th><th scope="col">What it says</th><th scope="col">Where</th></tr></thead>
 <tbody id="rows"></tbody>
 </table>
 <p id="no-rows" hidden></p>
 </div>
+<div class="row"><button type="button" id="more-rows" hidden>Show more</button><span id="row-count" class="soft small" role="status"></span></div>
 </section>
 
 <section id="decisions" hidden>
 <div class="head">
 <div><h1>Decisions</h1><p class="soft">What you decided about your Azure. Each one holds rules that are checked every time Azure is read.</p></div>
-<button type="button" id="add" class="main" aria-expanded="false" aria-controls="new">Add a decision</button>
+<button type="button" id="add" class="main">Add a decision</button>
 </div>
-<form id="new" class="card pad" hidden>
-<label for="new-name">Name<input type="text" id="new-name" maxlength="120" required></label>
-<fieldset>
-<legend>Rules to check</legend>
-<label class="tick"><input type="checkbox" id="rule-advisor" checked>No high-impact reliability recommendation is open</label>
-<label class="tick"><input type="checkbox" id="rule-retirement" checked>Nothing depends on a service retiring within 180 days</label>
-<label class="tick"><input type="checkbox" id="rule-policy">A policy stays assigned to the subscription</label>
-<label for="policy" id="policy-label" hidden>Which policy<select id="policy"></select></label>
-<p id="policy-none" class="soft small" hidden>No policy assigned directly to a subscription has been read yet. Read Azure first.</p>
-</fieldset>
-<div class="row"><button type="submit" class="main">Save as a draft</button><span class="soft small">A draft counts for nothing until a person accepts it.</span></div>
+<div id="templates" class="card pad stack" hidden></div>
+<form id="editor" class="stack" hidden novalidate>
+<h2 id="editor-title"></h2>
+<p id="editor-note" class="note" hidden>The decision in use stays in use until this one is accepted. Then this one takes its place, and the old one is kept for the record.</p>
+<div id="editor-body" class="card pad stack"></div>
+<h2>Rules</h2>
+<ol id="rules-made" class="plain-list stack"></ol>
+<div id="rule-add" class="row bottom"></div>
+<div class="row"><button type="submit" class="main" value="use">Save and start checking</button><button type="submit" value="draft">Save as a draft</button><button type="button" id="cancel">Cancel</button></div>
+<p class="soft small">“Start checking” accepts the decision in your name. A draft counts for nothing until a person accepts it.</p>
 </form>
 <div id="decision-list" class="stack"></div>
 </section>
 
 <section id="reviews" hidden>
 <div><h1>Reviews</h1><p class="soft">When a rule is broken, the app suggests what to do and a person answers. Your answer is recorded. Nothing in Azure changes.</p></div>
+<div id="review-kinds" class="kinds" role="group" aria-label="Show"></div>
 <div id="review-list" class="stack"></div>
+</section>
+
+<section id="settings" hidden>
+<div><h1>Settings</h1><p class="soft">How this app is set up. These are set where it is deployed, not here, so nobody can loosen them from a browser.</p></div>
+<div class="card scroll"><table><thead><tr><th scope="col">Setting</th><th scope="col">Now</th><th scope="col">Terraform variable</th></tr></thead><tbody id="settings-rows"></tbody></table></div>
+<h2>Records it holds</h2>
+<div class="card scroll"><table><thead><tr><th scope="col">What</th><th scope="col">Read</th><th scope="col">Counts until</th></tr></thead><tbody id="record-rows"></tbody></table></div>
+<p><a href="https://docs.hybridcloudworks.com/apps/cloud-crawler/" rel="noreferrer">Guides and settings, on the documentation site</a></p>
 </section>
 </main>
 </div>

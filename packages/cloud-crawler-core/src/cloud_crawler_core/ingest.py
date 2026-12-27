@@ -32,6 +32,7 @@ from cloud_crawler_core.normalize import (
     parse_terraform_plan,
     parse_terraform_state,
 )
+from cloud_crawler_core.normalize.azure_mcp import GROUP_RESOURCE_LIST
 from cloud_crawler_core.redaction import redact_payload
 
 UNAUTHENTICATED_CAP = 0.74
@@ -102,9 +103,9 @@ def ingest(
     now = now or datetime.now(UTC)
     if evidence_class not in ALLOWED_CLASSES[kind]:
         raise IngestionError("invalid_request", f"kind {kind.value} cannot be {evidence_class.value} evidence")
-    if kind in TERRAFORM_KINDS:
-        # Before anything that recurses (hashing, redaction) or copies the document.
-        check_json_bounds(payload)
+    # Before anything that recurses (hashing, redaction) or copies the document. A record nested too deeply to be
+    # written down would also stop every later save of the ledger.
+    check_json_bounds(payload)
     try:
         payload_hash = sha256_of(payload)
     except ValueError, TypeError:
@@ -123,8 +124,14 @@ def ingest(
     if kind is EvidenceKind.ARG_EXPORT:
         resources = parse_resource_graph_json(redacted, max_rows=max_rows)
         stored = {"resources": [r.model_dump(mode="json") for r in resources]}
+        if _more_in_azure(payload):
+            stored["truncated"] = True
         correlations = [Correlation(type="resource", value=r.id) for r in resources]
+        # Of a cut export without a subscription nobody knows which ones it was asked about.
+        named = subject.subscriptionId is not None or "truncated" not in stored
         subject = _widen_subject(subject, resources)
+        if not named:
+            subject = subject.model_copy(update={"subscriptionId": None})
     elif kind in TERRAFORM_KINDS:
         # Sensitive values are withheld inside the normaliser; the stored payload is the rows and a summary, never
         # the document.
@@ -161,6 +168,16 @@ def ingest(
     )
 
 
+def _more_in_azure(payload: Any) -> bool:
+    """Does a Resource Graph answer say that there are more rows than it holds? The command line and the REST API spell
+    the fields differently."""
+    if not isinstance(payload, dict):
+        return False
+    total, count = (payload.get(a, payload.get(b)) for a, b in (("total_records", "totalRecords"), ("count", "count")))
+    more = isinstance(total, int) and isinstance(count, int) and total > count
+    return more or bool(payload.get("skip_token") or payload.get("$skipToken"))
+
+
 def _widen_subject(subject: Subject, resources: list[NormalizedResource]) -> Subject:
     ids = list(dict.fromkeys([*subject.resourceIds, *(r.id for r in resources)]))
     subscription = subject.subscriptionId or next((r.subscriptionId for r in resources if r.subscriptionId), None)
@@ -174,6 +191,15 @@ def resources_of(evidence: Evidence) -> list[NormalizedResource]:
     if evidence.kind in TERRAFORM_KINDS and "terraform" not in evidence.payload:
         return []  # the unread document an engine stored before these kinds were normalised: it holds no rows
     return [NormalizedResource.model_validate(row) for row in evidence.payload.get("resources", [])]
+
+
+def listed_resources_of(evidence: Evidence) -> list[NormalizedResource]:
+    """The resources of a `group_resource_list` result. The list says what exists and where, nothing about settings, so
+    only a detector marked `from_list` may read these rows (the drift engine sees to it)."""
+    parsed = observations_of(evidence)
+    if parsed is None or parsed[0] != GROUP_RESOURCE_LIST:
+        return []
+    return [NormalizedResource(**row, notCarried=["identity", "tags", "zones"]) for row in parsed[1]]
 
 
 def observations_of(evidence: Evidence) -> tuple[str, list[dict[str, Any]]] | None:

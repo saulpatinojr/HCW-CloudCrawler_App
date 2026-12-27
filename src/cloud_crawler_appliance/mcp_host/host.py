@@ -528,7 +528,7 @@ class RecordedAzureMcpHost(AzureMcpHost):
         raise HostError("no_recording", f"no recording matches {tool} with these arguments")
 
 
-def _observed_payload(result: ToolResult) -> Any:
+def observed_payload(result: ToolResult) -> Any:
     """What the tool observed. Azure MCP Server 3.0.0 leaves `structuredContent` empty and answers with one JSON
     text, `{"status", "message", "results", "duration"}` (seen against real Azure on 2026-12-26); `results` holds
     what the recordings carry as structured content. A status outside 2xx is the tool failing, whatever `isError`
@@ -579,7 +579,7 @@ def evidence_from_result(
         return ingest(
             kind=EvidenceKind.AZURE_MCP_RESULT,
             evidence_class=EvidenceClass.OBSERVED,
-            payload=_observed_payload(result),
+            payload=observed_payload(result),
             subject=subject,
             provenance=provenance,
             authenticated=True,

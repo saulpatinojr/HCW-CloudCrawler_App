@@ -47,7 +47,7 @@ def has_default(variable: str) -> bool:
 
 
 def test_the_folder_holds_the_expected_files():
-    assert [p.name for p in FILES] == ["auth.tf", "main.tf", "outputs.tf", "sign_in.tf", "variables.tf"]
+    assert [p.name for p in FILES] == ["auth.tf", "main.tf", "outputs.tf", "records.tf", "sign_in.tf", "variables.tf"]
     for name in (
         "azure-mcp-args.json",
         "cleanup.ps1",
@@ -105,12 +105,20 @@ def test_each_app_has_its_own_identity_and_reader_goes_to_the_azure_mcp_identity
         "the Azure MCP app never holds the other identity"
     )
     assert "azurerm_user_assigned_identity.azure_mcp.id" not in appliance, "the appliance cannot read Azure itself"
-    assert ALL.count('resource "azurerm_role_assignment"') == 1, "exactly one kind of Azure role assignment"
+    assert ALL.count('resource "azurerm_role_assignment"') == 2, "Reader, and the appliance's own records"
     reader = block(MAIN, 'resource "azurerm_role_assignment" "reader" {')
     assert 'role_definition_name = "Reader"' in reader
     assert "principal_id         = azurerm_user_assigned_identity.azure_mcp.principal_id" in reader
-    assert set(re.findall(r'role_definition_name\s*=\s*"([^"]+)"', ALL)) == {"Reader"}, "Reader and nothing else"
-    for broader in ("Contributor", "Owner", "role_definition_id", "Cost Management Reader", "Data Reader"):
+    assert set(re.findall(r'role_definition_name\s*=\s*"([^"]+)"', ALL)) == {
+        "Reader",
+        "Storage Blob Data Contributor",
+    }
+    records = block(ALL, 'resource "azurerm_role_assignment" "records" {')
+    assert "count                = var.keep_records ? 1 : 0" in records
+    assert 'role_definition_name = "Storage Blob Data Contributor"' in records
+    assert "scope                = azurerm_storage_container.records[0].id" in records, "one container, not the account"
+    assert "principal_id         = azurerm_user_assigned_identity.appliance.principal_id" in records
+    for broader in ('"Contributor"', "Owner", "role_definition_id", "Cost Management Reader", "Data Reader"):
         assert broader not in ALL, broader
 
 
@@ -130,6 +138,10 @@ def test_the_appliance_receives_only_settings_that_config_reads_and_no_azure_var
         "CC_AZMCP_IDENTITY_CLIENT_ID",
         "CC_WEB_CLIENT_ID",
         "CC_WEB_SUBSCRIPTION_IDS",
+        "CC_PARTLY_READ_SUBSCRIPTION_IDS",
+        "CC_READ_EVERY_HOURS",
+        "CC_RECORDS_BLOB_URL",
+        "CC_RECORDS_IDENTITY_CLIENT_ID",
     ]
     assert not [n for n in names if n.startswith("AZURE_")], "the appliance is given no AZURE_* variable (decision 2.5)"
     config = (ROOT / "src" / "cloud_crawler_appliance" / "config.py").read_text(encoding="utf-8")
@@ -203,6 +215,27 @@ def test_nothing_creates_reads_or_stores_a_secret():
     sign_in = code(TF / "sign_in.tf")
     assert "azure_mcp" not in sign_in, "signing in to the appliance never reaches the Azure MCP registration"
     assert "app_role_assignment_required = true" in sign_in, "only the listed people get a token"
+
+
+def test_the_records_have_no_key_no_shared_link_and_are_off_by_default():
+    account = block(ALL, 'resource "azurerm_storage_account" "records" {')
+    for line in (
+        "count                    = var.keep_records ? 1 : 0",
+        "shared_access_key_enabled        = false",
+        "allow_nested_items_to_be_public  = false",
+        'min_tls_version                  = "TLS1_2"',
+        "versioning_enabled = true",
+    ):
+        assert line in account, line
+    assert 'container_access_type = "private"' in ALL and "storage_use_azuread = true" in MAIN
+    for forbidden in ("_access_key ", "primary_", "sas_", "_sas"):
+        assert forbidden not in ALL, f"{forbidden}: the records are reached with the managed identity only"
+    variables = code(TF / "variables.tf")
+    assert "default     = false" in block(variables, 'variable "keep_records" {')
+    assert "default     = 0" in block(variables, 'variable "read_every_hours" {')
+    assert "depends_on = [azurerm_role_assignment.records]" in block(
+        MAIN, 'resource "azurerm_container_app" "appliance" {'
+    ), "the role is there before the app that needs it"
 
 
 def test_the_cleanup_removes_only_what_the_state_records_and_checks_it_is_gone():

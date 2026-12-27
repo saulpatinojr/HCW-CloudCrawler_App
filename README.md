@@ -24,7 +24,7 @@ evidence, never written by a model.
 > [!IMPORTANT]
 > **Not production.** This is version 0.3.0, the first implementation slice. The image is
 > published and one development deployment has run on Azure (2026-12-26), reachable from listed addresses only, and the
-> ledger is kept in memory only
+> ledger is kept in memory only, unless you say where to keep it (`CC_RECORDS_FILE` or `CC_RECORDS_BLOB_URL`)
 > ("What is built today" below and [VALIDATION.md](VALIDATION.md) say exactly what has and has not been exercised).
 
 **Full documentation:** [docs.hybridcloudworks.com/apps/cloud-crawler](https://docs.hybridcloudworks.com/apps/cloud-crawler/)
@@ -105,10 +105,11 @@ each with its own user-assigned managed identity.
 | Piece | State today |
 | --- | --- |
 | The hosted connection (`CC_AZMCP_MODE=http`) | Built, **off by default**. Tested against a fake server and a fake identity, and against the real 3.0.0 server on `127.0.0.1`. Run once on Azure with a real managed identity (2026-12-26). |
-| The image release (`publish-images.yml`) | Built and switched on. `v0.2.1` is the first published image. |
-| The deployment code (`infrastructure/terraform/appliance-azure/`) | Built: two container apps, two managed identities and the read-only access the connection needs. Applied once, to a development environment (2026-12-26); CI tests it with mocked providers. |
-| The web page (`/`) | Built. Used in a real browser with made-up data; not yet used on a deployment. |
-| On-behalf-of, live collectors beyond the standard sequence, the persistent ledger, the `cost-ceiling` detector | Not yet. |
+| The image release (`publish-images.yml`) | Built and switched on. `v0.2.1` was the first published image; `v0.3.0` is the newest (both 2026-12-26). |
+| The deployment code (`infrastructure/terraform/appliance-azure/`) | Built: two container apps, two managed identities and the read-only access the connection needs. Applied to one development environment, which was updated to 0.3.0 the same day (2026-12-26); CI tests it with mocked providers. |
+| The web page (`/`) | Built, and in use on the development deployment since 0.3.0 (2026-12-26): the owner signed in with the real Microsoft Entra and said it works. Only Microsoft Edge has been tested. What was added after 0.3.0 (rules of every kind, uploads, history, reports, settings) has only been used in a browser with made-up data. |
+| Keeping the records across a restart (a file, or Azure Storage) and reading Azure on a timer | Built, both off by default. Tested against stand-ins; not yet used on a deployment. |
+| On-behalf-of, live collectors beyond the standard sequence, the `cost-ceiling` detector | Not yet. |
 
 ## Detectors
 
@@ -119,10 +120,16 @@ Detector ids are only ever added, never renamed.
 | `zone-redundancy` | SQL databases, storage accounts, App Service plans, PostgreSQL flexible servers, Cosmos DB accounts, AKS clusters, scale sets and public IPs. A single VM answers `unknown`: redundancy belongs to the instance set. |
 | `public-access-disabled`, `private-endpoint-present` | Twelve data, secret, messaging and compute resource types. |
 | `managed-identity` | That a resource uses a managed identity. |
-| `tag-required`, `sku-allowed`, `region-allowed` | Valued claims, compared with `exists`, `in`, `eq` and the like. |
+| `tag-required`, `sku-allowed`, `region-allowed`, `type-allowed` | Valued claims, compared with `exists`, `in`, `eq` and the like. |
+| `name-pattern` | That names follow a pattern (`*` and `?`, letter case ignored). |
+| `https-only`, `tls-minimum`, `customer-managed-key` | Encryption on the way and at rest, for the resource types that carry the setting. |
 | `advisor-findings` | A `New` Advisor record is a contradiction; `Dismissed` and `Postponed` are accepted risk. |
 | `retirement-exposure` | Opens a retirement proposal with the date and the Advisor remediation. |
 | `policy-assignment-present` | That a policy assignment exists at the scope. |
+
+What Azure lists through Azure MCP is a resource's name, type and region, nothing about its settings. So
+`region-allowed`, `type-allowed` and `name-pattern` answer from a read of Azure; the rules about settings and tags need
+an uploaded inventory (below) and answer `unknown` without one.
 
 Evidence can also come from files: a Resource Graph export (JSON array), or a Terraform state (version 4) or plan
 (`terraform show -json`), read through a table of azurerm types; whatever Terraform cannot say stays `unknown`
@@ -136,14 +143,18 @@ The MCP endpoint is streamable HTTP, stateless, at `/mcp`. Every tool carries an
 | --- | --- | --- |
 | `adr_create` | Create a decision record with its claims, as a draft (or proposed) | model |
 | `adr_get` / `adr_list` | Read one decision record / list them | model |
-| `adr_accept` | Accept a draft or proposed decision | **human only** |
+| `adr_accept` | Accept a draft or proposed decision; one it `supersedes` is taken out of use | **human only** |
+| `adr_retire` | Take a decision out of use; it is kept but no longer checked | **human only** |
+| `detector_list` | List the kinds of rule, with the values each one takes | model |
 | `evidence_ingest` | Validate, hash, redact, normalise and store an artifact or an Azure MCP result | model |
 | `evidence_list` / `evidence_get` | List evidence without payloads / read one record | model |
 | `drift_evaluate` | Run every claim's detector of one decision against the ledger | model |
 | `drift_list` | List the findings for one decision, optionally by verdict or only those of the newest check (`latestOnly`), with that check's time and score | model |
+| `drift_history` | List the past checks of one decision, with their scores | model |
+| `report_bundle` | The last check of one decision as files: `report.md`, `report.json`, `findings.csv`, `NOT-AN-AUDIT.md` | model |
 | `contradiction_list` | List open contradictions | model |
 | `review_propose` | Open a review proposal | model |
-| `review_list` / `review_get` | List review proposals / read one with its approval trail | model |
+| `review_list` / `review_get` | List review proposals, newest first / read one with its approval trail | model |
 | `review_decide` | Approve or reject an open review proposal | **human only** |
 | `collection_run_azure` | Run the standard read-only collection through Azure MCP Server. Listed only when a host is configured; the one tool with `meta.callsAzure: true` | **human only** |
 
@@ -193,7 +204,7 @@ engine (`packages/cloud-crawler-core`) unchanged as a release wheel.
 | --- | --- | --- |
 | Reaches Azure | Through Azure MCP Server 3.0.0, read-only | Never: it cannot construct an Azure credential |
 | Evidence | Collected from Azure, or ingested from files | Uploaded by a visitor |
-| Storage | In-memory ledger today (persistent ledger planned) | In memory, expires after two hours |
+| Storage | In memory, or kept in a file or in Azure Storage | In memory, expires after two hours |
 | Interface | A web page, an HTTP API and an MCP server | A small pane the website frames |
 | Docs | [Apps, Cloud Crawler](https://docs.hybridcloudworks.com/apps/cloud-crawler/) | [Add-ons, Cloud Crawler](https://docs.hybridcloudworks.com/addons/cloud-crawler/) |
 
@@ -234,7 +245,8 @@ local address Azure provides inside the container) for a token whose audience is
 registration, and sends that token with each request. It does this with one plain HTTP request and no Azure SDK
 (Microsoft Learn,
 [Managed identities in Azure Container Apps](https://learn.microsoft.com/azure/container-apps/managed-identity)).
-The token is for the Azure MCP application only. It cannot be used against Azure itself, it is kept in memory until
+That token is for the Azure MCP application only. (When the records are kept in Azure Storage, the appliance asks the
+same way for a second one, for storage.) It cannot be used against Azure itself, it is kept in memory until
 shortly before it expires, and it is never written to a log, a file, the ledger or a response. The start-up refusals
 under "Rules that do not bend" are unchanged: a managed identity needs none of those variables.
 
@@ -320,7 +332,7 @@ is not a `401`, and the request is never let through). Nothing about the token i
 Background: [access tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens) and
 [claims validation](https://learn.microsoft.com/en-us/entra/identity-platform/claims-validation) on Microsoft Learn.
 
-The tools for a person (`adr_accept`, `review_decide`, and `collection_run_azure` when a host is configured) take
+The tools for a person (`adr_accept`, `adr_retire`, `review_decide`, and `collection_run_azure` when a host is configured) take
 `actorId` from the token's `oid` claim. You can leave `actorId` out; if you send one it must be the same object id,
 or the call is refused. They also need a token a person signed in to get (it carries the scope `access_as_user`), so a
 service or an agent that signs in as itself can read, ingest, propose and evaluate, but cannot accept or decide.
@@ -784,13 +796,13 @@ leftover draft makes a re-run stop with a message saying so.
 
 | What happened | What the public sees | What to do |
 | --- | --- | --- |
-| `build` or `attest` failed | No release at all | If the cause was temporary, "Re-run failed jobs". Otherwise see "Publishing by hand" below if the artifact and the attestations exist, or fix `main` and ship `0.3.0` (all six version places and a changelog section). |
-| `release` failed before its last step | No release. A draft may be listed, visible only to writers | Delete the draft (above). Then "Re-run failed jobs" if temporary; if GitHub refused with 403 or 404, see "Publishing by hand"; otherwise ship `0.3.0`. |
+| `build` or `attest` failed | No release at all | If the cause was temporary, "Re-run failed jobs". Otherwise see "Publishing by hand" below if the artifact and the attestations exist, or fix `main` and ship the next version (all six version places and a changelog section). |
+| `release` failed before its last step | No release. A draft may be listed, visible only to writers | Delete the draft (above). Then "Re-run failed jobs" if temporary; if GitHub refused with 403 or 404, see "Publishing by hand"; otherwise ship the next version. |
 | `release` succeeded, `pypi` failed (only if `PYPI_ENABLED` is `true`) | The release is complete and public | Fix the PyPI side and "Re-run failed jobs" (only `pypi` runs). |
-| A release went public with a wrong file | A wrong release | The AddOn may already have pinned the wheel's sha256, so never replace files under the same version. Delete the release and its assets, fix `main`, and ship `0.3.0`. |
+| A release went public with a wrong file | A wrong release | The AddOn may already have pinned the wheel's sha256, so never replace files under the same version. Delete the release and its assets, fix `main`, and ship the next version. |
 
 **Publishing by hand, when the tag is burned but the built and attested files are fine.** Use this instead of shipping
-`0.3.0` when `build` and `attest` were green on the tag run, the `release` job could not publish, and no release for the tag was ever
+the next version when `build` and `attest` were green on the tag run, the `release` job could not publish, and no release for the tag was ever
 public. It creates the release for the same tag from the same files, with your own GitHub sign-in instead of the workflow's
 token. The run's artifact is kept for 90 days. bash (Git Bash on Windows works), from a clone of this repository on `main`,
 with the id of the tag run from `gh run list --repo saulpatinojr/HCW-CloudCrawler_App --workflow publish-core.yml --event push --limit 5`
@@ -821,7 +833,7 @@ Immutable releases are currently off for this repository (checked on 2026-10-25 
 ([GitHub documentation](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)),
 a published release can no longer be edited or have files added, and its tag is locked. The draft-then-publish order here
 is the order GitHub recommends for that, so the pipeline keeps working; the only change is that a wrong public release then
-can never be repaired in place, only superseded by `0.3.0`.
+can never be repaired in place, only superseded by the next version.
 
 ## Releasing the image
 
@@ -831,7 +843,7 @@ Hub (a public registry of images) as `docker.io/hybridcloudworks/img-cc-applianc
 ([ADR 0008](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0008-hosted-run-on-container-apps-with-azure-mcp-over-http/), decision 5).
 
 > **Status: in use.** The first image, `v0.2.1`, was published on 2026-12-26 after a green dry run, and publishing is
-> switched on. The tests check the files as text and run the scripts against stand-ins.
+> switched on. The newest is `v0.3.0`, published the same day. The tests check the files as text and run the scripts against stand-ins.
 
 **What starts it, and what each start does.**
 
