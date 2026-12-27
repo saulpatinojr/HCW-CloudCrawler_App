@@ -124,6 +124,8 @@ def ingest(
     if kind is EvidenceKind.ARG_EXPORT:
         resources = parse_resource_graph_json(redacted, max_rows=max_rows)
         stored = {"resources": [r.model_dump(mode="json") for r in resources]}
+        if _more_in_azure(payload):
+            stored["truncated"] = True
         correlations = [Correlation(type="resource", value=r.id) for r in resources]
         subject = _widen_subject(subject, resources)
     elif kind in TERRAFORM_KINDS:
@@ -160,6 +162,16 @@ def ingest(
         collectionRunId=collection_run_id,
         correlations=correlations,
     )
+
+
+def _more_in_azure(payload: Any) -> bool:
+    """Does a Resource Graph answer say that there are more rows than it holds? The command line and the REST API spell
+    the fields differently."""
+    if not isinstance(payload, dict):
+        return False
+    total, count = (payload.get(a, payload.get(b)) for a, b in (("total_records", "totalRecords"), ("count", "count")))
+    more = isinstance(total, int) and isinstance(count, int) and total > count
+    return more or bool(payload.get("skip_token") or payload.get("$skipToken"))
 
 
 def _widen_subject(subject: Subject, resources: list[NormalizedResource]) -> Subject:

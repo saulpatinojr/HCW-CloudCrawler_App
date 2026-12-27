@@ -47,11 +47,17 @@ test("a rule nothing answered is not known, whatever the others say", () => {
   assert.match(rulesOf(real.decision, mixed)[0].why, /^Azure Advisor has 2 open\. Part of it could not be checked\.$/);
 });
 
-test("a rule judged on a reading older than it allows is not known", () => {
-  const read = new Map(real.evidence.map((e) => [e.evidenceId, e.retrievedAt]));
-  const at = (hours) => rulesOf(real.decision, real.drift, read, Date.parse(real.evidence[0].retrievedAt) + hours * 3600000).map((r) => r.word);
+test("a rule is not known once the first of its readings has run out", () => {
+  const read = Date.parse(real.evidence[0].retrievedAt);
+  const at = (hours, drift = real.drift) => rulesOf(real.decision, drift, read + hours * 3600000).map((r) => r.word);
   assert.deepEqual(at(23), ["Broken", "Broken", "Holds"]);
   assert.deepEqual(at(25), ["Not known", "Not known", "Not known"]);
+  assert.deepEqual(at(25, { ...real.drift, findings: [] }), ["Not known", "Not known", "Not known"]); // however few findings came along
+  // a rule that takes readings of a week is still not answered from one of Azure that counts for a day
+  const week = real.saved.find((s) => s.name === "region-allowed");
+  const { claimId } = week.decision.claims.at(-1);
+  assert.equal(week.decision.evidenceRequirements.at(-1).maxAgeHours, 168);
+  assert.ok(Date.parse(week.drift.countsUntil[claimId]) <= read + 24.1 * 3600000);
 });
 
 test("what a reading could not get is said", () => {
@@ -67,6 +73,7 @@ test("headlines", () => {
   assert.equal(of("contradicted", "unknown", "supported"), "One rule is broken, and one rule could not be checked");
   assert.equal(of("unknown", "unknown", "supported"), "Two rules could not be checked");
   assert.equal(of("supported", "not-applicable"), "Everything checked matches your rules");
+  assert.equal(of("not-applicable", "not-applicable"), "Nothing was found that your rules are about");
   assert.equal(headline([]), "No rules to check yet");
 });
 

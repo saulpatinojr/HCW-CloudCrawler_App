@@ -8,6 +8,7 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
+from cloud_crawler_appliance import __version__
 from cloud_crawler_appliance.api import create_app
 from cloud_crawler_appliance.config import Settings
 from cloud_crawler_appliance.web import ASSETS, FILES, PUBLIC_PATHS
@@ -105,7 +106,14 @@ def test_on_this_computer_the_page_works_without_a_sign_in():
         answer = client.get("/")
         assert answer.status_code == 200 and "microsoftonline" not in answer.headers["content-security-policy"]
         assert client.get("/web/config.json").json() == {"signIn": None}
-        assert client.get("/api/page").json() == {"subscriptions": [SUBSCRIPTION], "canRead": True}
+        assert client.get("/api/page").json() == {
+            "subscriptions": [SUBSCRIPTION],
+            "canRead": True,
+            "readEveryHours": 0,
+            "kept": "memory",
+            "evidenceTtlHours": 24,
+            "version": __version__,
+        }
         assert client.get("/api/page").headers["cache-control"] == "no-store"
 
 

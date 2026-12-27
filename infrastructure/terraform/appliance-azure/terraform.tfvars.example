@@ -28,3 +28,10 @@ sign_in_user_object_ids = ["00000000-0000-0000-0000-000000000021"]
 
 # Azure MCP Server's usage telemetry to Microsoft: on by default (owner decision 2026-12-18). To turn it off:
 # azure_mcp_telemetry_enabled = false
+
+# Keep decisions, answers and evidence across restarts, in a storage account of the deployment's own. Turning it off
+# again later deletes that account and what it keeps.
+# keep_records = true
+
+# Read Azure by itself every so many hours (1 to 168), and check the accepted decisions each time.
+# read_every_hours = 12

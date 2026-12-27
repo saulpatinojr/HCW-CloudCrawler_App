@@ -1,6 +1,6 @@
 // The form a decision is written in. It holds one draft (rules.js) and changes it as the person types.
 
-import { AGES, RULES, SEVERITIES, TEMPLATES, emptyDraft, fromFile, gap, newRule, sentence, words } from "/web/rules.js";
+import { AGES, RULES, SEVERITIES, TEMPLATES, doubt, emptyDraft, fromFile, gap, newRule, sentence, words } from "/web/rules.js";
 import { textOf } from "/web/logic.js";
 import { $, button, choose, make, more } from "/web/ui.js";
 
@@ -83,6 +83,9 @@ function fieldOf(rule, field, changed) {
   return listBox(field.label, value ? [value] : [], value ? [] : seen[field.from], field.hint, (list) => set(list[0] || ""));
 }
 
+// Azure is read for so many hours and no longer (`seen.ttl`), so a rule answered from it is not offered more.
+const agesFor = (rule) => Object.fromEntries(Object.entries(AGES).filter(([h]) => Number(h) <= (seen.ttl || 24) || RULES[rule.kind].needsFile || Number(h) === rule.hours));
+
 function ruleCard(rule, index) {
   const remove = button("Remove", () => { draft.rules.splice(index, 1); drawRules(); $("rule-kind").focus(); }, { "aria-label": `Remove rule ${index + 1}` });
   if (rule.raw) {
@@ -93,8 +96,9 @@ function ruleCard(rule, index) {
   const says = make("p", { "aria-live": "polite" });
   const changed = () => {
     const needs = gap(rule);
-    says.className = needs ? "warn" : "soft";
-    says.textContent = needs || `${sentence(rule)}.`;
+    const odd = needs ? "" : doubt(rule, seen);
+    says.className = needs || odd ? "warn" : "soft";
+    says.textContent = needs || `${sentence(rule)}.${odd ? ` ${odd}` : ""}`;
   };
   changed();
   const tags = Object.entries(rule.tags).map(([k, v]) => `${k}=${v}`);
@@ -103,7 +107,7 @@ function ruleCard(rule, index) {
     kind.needsFile && make("p", { class: "small warn" }, "Needs an inventory file. Azure's list does not say this. Add the file under “What it found”."),
     make("div", { class: "fields" }, kind.fields.map((f) => fieldOf(rule, f, changed)),
       choose("How serious", SEVERITIES, rule.severity, (v) => { rule.severity = v; }),
-      choose("A reading counts for", AGES, String(rule.hours), (v) => { rule.hours = Number(v); })),
+      choose("A reading counts for", agesFor(rule), String(rule.hours), (v) => { rule.hours = Number(v); })),
     kind.narrow.length > 0 && more("Limit it to some resources", make("div", { class: "fields" },
       kind.narrow.includes("types") && listBox("Only these types", rule.types, seen.types, "", (v) => { rule.types = v; changed(); }),
       kind.narrow.includes("names") && listBox("Only these names. * stands for anything", rule.names, [], "app-prod-*", (v) => { rule.names = v; changed(); }),
@@ -126,7 +130,7 @@ function drawEditor() {
       draft.subscriptions = e.target.checked ? [...draft.subscriptions, s] : draft.subscriptions.filter((x) => x !== s);
     } }), s)));
   $("editor-title").textContent = draft.replaces ? "Change a decision" : "New decision";
-  $("editor-note").hidden = draft.replaces?.status !== "accepted";
+  $("editor-note").hidden = !draft.replaces?.takesOver.length;
   $("editor-body").replaceChildren(
     make("label", {}, "Name", make("input", { type: "text", id: "title", maxLength: 120, value: draft.title, oninput: (e) => { draft.title = e.target.value; } })),
     make("label", {}, "Why (optional)", make("textarea", { rows: 2, maxLength: 4000, value: draft.context, oninput: (e) => { draft.context = e.target.value; } })),

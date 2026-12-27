@@ -5,6 +5,7 @@ page, whose own files are open (ADR 0010)."""
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -27,6 +28,8 @@ from cloud_crawler_appliance.mcp_host import (
     StdioAzureMcpHost,
 )
 from cloud_crawler_appliance.mcp_server import AuthPolicy, build_mcp_server
+from cloud_crawler_appliance.records import Records, RecordsError, Store, store_for
+from cloud_crawler_appliance.schedule import read_on_a_timer
 from cloud_crawler_appliance.security import logging as logs
 from cloud_crawler_appliance.security.entra import EntraAuthMiddleware, JwksFetcher, TokenVerifier
 from cloud_crawler_appliance.web import PUBLIC_PATHS, add_web_page, web_origins
@@ -62,13 +65,17 @@ def create_app(
     env=None,
     host: AzureMcpHost | None = None,
     jwks_fetcher: JwksFetcher | None = None,
+    store: Store | None = None,
 ) -> FastAPI:
-    """`jwks_fetcher` replaces the HTTPS key-set download (tests hand in a local key set; nothing else uses it)."""
+    """`jwks_fetcher` replaces the HTTPS key-set download and `store` the place the records are kept in (tests hand in
+    local ones; nothing else uses them)."""
     settings = settings or Settings.from_env(env)
     refuse_forbidden_env(env)
     logs.configure(silent=settings.log_silent)
     ledger = ledger if ledger is not None else InMemoryLedger()
     host = host if host is not None else host_for(settings, env)
+    records = Records(ledger, store or store_for(settings, env))
+    reading = asyncio.Lock()
     entra = settings.auth_mode == "entra"
     verifier = TokenVerifier(settings, jwks_fetcher) if entra else None
     mcp = build_mcp_server(
@@ -77,6 +84,8 @@ def create_app(
         host=host,
         observed_ttl=timedelta(hours=settings.evidence_ttl_hours),
         auth=AuthPolicy(required=entra, human_scope=settings.entra_human_scope),
+        records=records,
+        reading=reading,
     )
     transport_security = (
         TransportSecuritySettings(
@@ -98,8 +107,20 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         logs.log_event("startup", detectors=len(DETECTORS), azmcp=logs.word(settings.azmcp_mode), auth=entra)
+        try:
+            await records.load()
+        except RecordsError as exc:
+            logs.log_event("startup_refused", status=logs.word(exc.code), error=True)
+            raise
+        timer = None
         async with mcp_app.router.lifespan_context(mcp_app):
+            if settings.read_every_hours and host is not None:
+                timer = asyncio.create_task(read_on_a_timer(settings, ledger, host, records, reading))
             yield
+        if timer is not None:
+            timer.cancel()
+            await asyncio.gather(timer, return_exceptions=True)
+        await records.save()  # what an earlier save could not keep, or a read that was cut short
         logs.log_event("shutdown")
 
     app = FastAPI(
@@ -130,6 +151,8 @@ def create_app(
                 "evidence": len(ledger.evidence),
                 "openContradictions": len(ledger.open_contradictions()),
                 "openProposals": len(ledger.open_proposals()),
+                "kept": records.kept,
+                "saveFailed": records.save_failed,
             },
             "limits": {
                 "maxUploadBytes": settings.max_upload_bytes,
@@ -140,7 +163,7 @@ def create_app(
         }
 
     if settings.web_page:
-        add_web_page(app, settings, can_read=host is not None)
+        add_web_page(app, settings, can_read=host is not None, kept=records.kept)
 
     @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"])
     def api_catch_all(rest: str) -> JSONResponse:

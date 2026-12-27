@@ -73,7 +73,9 @@ def selector_applies(selector: Selector, resource: NormalizedResource) -> bool |
         s.lower() for s in selector.subscriptionIds
     }:
         return False
-    if selector.nameGlobs and not any(fnmatch.fnmatchcase(resource.name, glob) for glob in selector.nameGlobs):
+    if selector.nameGlobs and not any(
+        fnmatch.fnmatchcase(resource.name.lower(), glob.lower()) for glob in selector.nameGlobs
+    ):
         return False
     if selector.tagSelectors:
         if "tags" in resource.notCarried:

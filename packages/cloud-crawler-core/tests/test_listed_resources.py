@@ -197,8 +197,8 @@ def test_a_list_that_was_cut_short_is_not_the_whole_answer():
     assert verdicts(result) == {"hcwsamplestprod01": S, None: U} and result.summary.coverage == 0.5
     assert "cut short" in result.findings[-1].unknownReason
     assert verdicts(judge("region-allowed", IN_CENTRAL, listed(cut=True))) == {None: U}
-    # a rule about settings already says "not known" for each resource
-    assert verdicts(judge("tls-minimum", TLS_1_2, cut)) == {"hcwsamplestprod01": U}
+    # a rule about settings does not know it either, and there may be more that the list never named
+    assert verdicts(judge("tls-minimum", TLS_1_2, cut)) == {"hcwsamplestprod01": U, None: U}
 
 
 def test_another_subscriptions_cut_short_list_does_not_matter():
@@ -251,3 +251,73 @@ def test_a_terraform_plan_does_not_answer_for_what_the_list_observed():
     assert verdicts(judge("region-allowed", IN_CENTRAL, planned)) == {"hcwsamplestprod01": S}
     there = listed(row("hcwsamplestprod01", location="eastus2"), hours=1)
     assert verdicts(judge("region-allowed", IN_CENTRAL, planned, there)) == {"hcwsamplestprod01": C}
+
+
+def exported_account(name: str, tls: str = "TLS1_2", **where: str) -> dict[str, Any]:
+    return {**row(name, **where), "properties": {"minimumTlsVersion": tls}}
+
+
+def test_a_subscription_nobody_read_is_not_known_whatever_the_others_say():
+    both = {"subscriptionIds": [HERE, OTHER.upper()]}
+    here, there = listed(row("hcwsamplestprod01")), listed(subscription=OTHER)
+    for detector_id, expectation, evidence in (
+        ("region-allowed", IN_CENTRAL, [here]),
+        ("tls-minimum", TLS_1_2, [here, export(exported_account("hcwsamplestprod01"))]),
+    ):
+        result = judge(detector_id, expectation, *evidence, **both)
+        assert verdicts(result) == {"hcwsamplestprod01": S, None: U} and result.summary.coverage == 0.5
+        assert "not every subscription" in result.findings[-1].unknownReason
+        # an empty list is an answer, and a claim about one subscription does not wait for the other
+        assert verdicts(judge(detector_id, expectation, *evidence, there, **both)) == {"hcwsamplestprod01": S}
+        only_here = Selector(subscriptionIds=[HERE])
+        assert verdicts(judge(detector_id, expectation, *evidence, selector=only_here, **both)) == {
+            "hcwsamplestprod01": S
+        }
+
+
+@pytest.mark.parametrize(
+    "more",
+    [{"skip_token": "next"}, {"$skipToken": "next"}, {"count": 1, "total_records": 2}, {"count": 1, "totalRecords": 2}],
+)
+def test_an_export_that_was_cut_short_is_not_the_whole_answer(more):
+    cut = uploaded(EvidenceKind.ARG_EXPORT, {"data": [exported_account("hcwsamplestprod01")], **more})
+    assert cut.payload["truncated"] is True
+    assert verdicts(judge("tls-minimum", TLS_1_2, cut)) == {"hcwsamplestprod01": S, None: U}
+    # a whole list names what the export left out
+    whole = listed(row("hcwsamplestprod01"), row("hcwsamplestprod02"))
+    assert verdicts(judge("tls-minimum", TLS_1_2, cut, whole)) == {"hcwsamplestprod01": S, "hcwsamplestprod02": U}
+    complete = uploaded(EvidenceKind.ARG_EXPORT, {"data": [exported_account("a")], "count": 1, "total_records": 1})
+    assert "truncated" not in complete.payload
+
+
+def test_what_was_deleted_since_the_export_no_longer_counts():
+    address = row("hcw-sample-pip-01", "Microsoft.Network/publicIPAddresses")
+    server = row("hcw-sample-sql-01", "Microsoft.Sql/servers")
+    database = {
+        **server,
+        "id": server["id"] + "/databases/db1",
+        "type": "Microsoft.Sql/servers/databases",
+        "name": "db1",
+    }
+    lock = {
+        **server,
+        "id": server["id"] + "/providers/Microsoft.Authorization/locks/l1",
+        "type": "x/locks",
+        "name": "l1",
+    }
+    group = {**server, "id": server["id"].split("/providers/")[0], "type": "x/resourcegroups", "name": "g1"}
+    never = Expectation(property="type", operator=Operator.NEQ, value="microsoft.network/publicipaddresses")
+    before = export(address, server, database, lock, group)
+    assert verdicts(judge("type-allowed", never, before))["hcw-sample-pip-01"] is C
+    # the server is still there, so its database is; a lock and a group are never in the list and say nothing by it
+    after = verdicts(judge("type-allowed", never, before, listed(server, hours=1)))
+    assert after == {"hcw-sample-sql-01": S, "db1": S, "l1": S, group["id"].rsplit("/", 1)[-1].lower(): S}
+    assert "db1" not in verdicts(judge("type-allowed", never, before, listed(hours=1)))
+    # an older list, or one that was cut short, deletes nothing
+    for no_proof in (listed(server, hours=-1), listed(server, hours=1, cut=True)):
+        assert verdicts(judge("type-allowed", never, before, no_proof))["hcw-sample-pip-01"] is C
+
+
+def test_a_name_filter_ignores_the_case_as_azure_does():
+    found = judge("region-allowed", IN_CENTRAL, listed(row("app-prod-1")), selector=Selector(nameGlobs=["App-Prod-*"]))
+    assert verdicts(found) == {"app-prod-1": S}

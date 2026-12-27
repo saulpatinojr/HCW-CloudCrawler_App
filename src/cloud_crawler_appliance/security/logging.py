@@ -18,17 +18,25 @@ _silent = False
 
 
 class Word(StrEnum):
-    """The fixed words the hosted Azure MCP connection adds to log events (ADR 0008): the `http` mode and the error
-    codes in `mcp_host/errors.py`. The guard (`assert_no_visitor_data`) accepts a string only when it is on the engine's
-    list of allowed words, or a member of an enumeration, which is a closed set by construction. These words are an
-    enumeration here because the engine's list is not this edition's to change; nothing else can be logged through
-    it, since `word` passes every other value on unchanged for the guard to judge."""
+    """The fixed words this edition adds to log events: the `http` mode and the error codes in `mcp_host/errors.py` (ADR
+    0008), and what keeping the records and reading on a timer report. The guard (`assert_no_visitor_data`) accepts a
+    string only when it is on the engine's list of allowed words, or a member of an enumeration, which is a closed set
+    by construction. These words are an enumeration here because the engine's list is not this edition's to change;
+    nothing else can be logged through it, since `word` passes every other value on unchanged for the guard to judge."""
 
     HTTP = "http"
     SERVER_UNREACHABLE = "server_unreachable"
     SERVER_TIMEOUT = "server_timeout"
     SERVER_AUTH = "server_auth"
     IDENTITY_UNAVAILABLE = "identity_unavailable"
+    # keeping the records, and the timed reading (records.py, schedule.py)
+    RECORDS_LOADED = "records_loaded"
+    RECORDS_SAVED = "records_saved"
+    RECORDS_UNREADABLE = "records_unreadable"
+    RECORDS_UNAVAILABLE = "records_unavailable"
+    RECORDS_CONFLICT = "records_conflict"
+    RECORDS_TOO_LARGE = "records_too_large"
+    SCHEDULED_READ = "scheduled_read"
 
 
 _WORDS = {member.value: member for member in Word}

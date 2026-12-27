@@ -14,6 +14,7 @@ const ROWS = 50;
 let signIn = null; // where to sign in; null when this appliance asks nobody (this computer only)
 let page = { subscriptions: [], canRead: false };
 let health = { limits: {} };
+let reads = {}; // for each kind of rule, the resource types it can answer for
 let state = NOTHING;
 let readWhat = ""; // one subscription, or "" for all
 let view = { kind: "all", only: {}, sort: "", shown: ROWS, opened: new Set() };
@@ -52,17 +53,20 @@ const actor = () => (signIn ? {} : { actorId: "this-computer" });
 // ------------------------------------------------------------------------------------------------------- loading
 
 const IN_USE = ["draft", "proposed", "accepted"];
+const keepsRecords = () => Boolean(page.kept) && page.kept !== "memory"; // the app says where: "memory", "file" or "azure-storage"
 
 async function load() {
-  const [listed, reviews, read, ...added] = await Promise.all([
+  const [asked, listed, open, all, read, ...added] = await Promise.all([
+    ask("/api/health"),
     tool("adr_list", { limit: 200 }),
+    tool("review_list", { limit: 200 }),
     tool("review_list", { status: null, limit: 200 }),
     ...["azure-mcp-result", "arg-export", "tf-state", "tf-plan"].map((kind) => tool("evidence_list", { kind, limit: 200 })),
   ]);
   const evidence = [read, ...added].flatMap((e) => e.evidence);
   const files = filesOf(evidence).sort((a, b) => Date.parse(b.retrievedAt) - Date.parse(a.retrievedAt));
   const runs = newestRuns(read.evidence);
-  const readAt = new Map(evidence.map((e) => [e.evidenceId, e.retrievedAt]));
+  const reviews = [...new Map([...open.proposals, ...all.proposals].map((p) => [p.proposalId, p])).values()]; // the open ones are all there, however many were answered
   const record = async (evidenceId) => (await tool("evidence_get", { evidenceId })).evidence;
   const [decisions, answers, records, fileRecords] = await Promise.all([
     Promise.all(listed.decisions.map(async ({ decisionId, status }) => {
@@ -72,18 +76,19 @@ async function load() {
         checked ? tool("drift_list", { decisionId, latestOnly: true, limit: 200 }) : { findings: [] },
         checked ? tool("drift_history", { decisionId, limit: 100 }) : { evaluations: [] },
       ]);
-      return { ...decision, drift, past: past.evaluations, rules: rulesOf(decision, drift, readAt) };
+      return { ...decision, drift, past: past.evaluations, rules: rulesOf(decision, drift) };
     })),
-    Promise.all(reviews.proposals.map((p) => (["approved", "rejected"].includes(p.status) ? tool("review_get", { proposalId: p.proposalId }) : { proposal: p, approvals: [] }))),
+    Promise.all(reviews.map((p) => (["approved", "rejected"].includes(p.status) ? tool("review_get", { proposalId: p.proposalId }) : { proposal: p, approvals: [] }))),
     Promise.all(runs.map((run) => Promise.all(run.ids.map(record)))),
     Promise.all(files.map((f) => record(f.evidenceId))),
   ]);
+  health = asked;
   runs.forEach((run, i) => { run.missing = missingLists(records[i]); });
-  state = { decisions, reviews: answers.reverse(), records: records.flat(), runs, evidence, files: fileRecords, items: readings([...fileRecords, ...records.flat()]) };
+  state = { decisions, reviews: answers, records: records.flat(), runs, evidence, files: fileRecords, items: readings([...fileRecords, ...records.flat()]) };
   draw();
 }
 
-const hints = () => ({ ...suggestions(state.items), policies: policyChoices(state.records), subscriptions: page.subscriptions });
+const hints = () => ({ ...suggestions(state.items), policies: policyChoices(state.records), subscriptions: page.subscriptions, reads, ttl: page.evidenceTtlHours });
 
 // ------------------------------------------------------------------------------------------------------- drawing
 
@@ -140,7 +145,25 @@ function history(decision) {
       make("tbody", {}, [...decision.past].reverse().map(({ evaluatedAt, summary: s }) => make("tr", {}, [when(evaluatedAt), s.score === null ? "–" : String(s.score), String(s.supported), String(s.contradicted), String(s.unknown)].map((c) => make("td", {}, c)))))))));
 }
 
-const go = (tab, then) => () => { then?.(); draw(); location.hash = tab; };
+const go = (tab, then) => () => {
+  location.hash = tab;
+  showTab(); // before the rest, so that what it opens can take the focus
+  then?.();
+  draw();
+  keepFocus();
+};
+
+// Someone who works by keyboard stays where they were. What they pressed may be gone, drawn afresh or hidden: then the
+// focus goes to what was said, or to the heading.
+function keepFocus(pressed) {
+  if (pressed?.isConnected && pressed.offsetParent) return pressed.focus({ preventScroll: true });
+  if (document.activeElement !== document.body && document.activeElement?.offsetParent) return;
+  const target = [$("problem"), $("done"), ...document.querySelectorAll("main h1")].find((el) => el.offsetParent);
+  if (!target) return;
+  target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+}
+
 const lookAt = (kind, only = {}) => { view = { kind, only, sort: "", shown: ROWS, opened: new Set() }; $("search").value = ""; };
 
 function tile(number, label, tone, onclick) {
@@ -148,6 +171,7 @@ function tile(number, label, tone, onclick) {
 }
 
 function drawOverview() {
+  $("unsaved").hidden = !health.ledger?.saveFailed;
   const live = accepted();
   const rules = live.flatMap((d) => d.rules);
   const open = state.reviews.filter(isOpen).length;
@@ -168,7 +192,8 @@ function drawOverview() {
     tile(count("retirement"), "services being retired", "warn", go("found", () => lookAt("retirement"))),
     tile(count("resource"), "resources", "", go("found", () => lookAt("resource"))));
   $("checks").replaceChildren(...live.map((d) => {
-    const known = d.rules.filter((r) => r.verdict !== "unknown").length;
+    const known = d.rules.filter((r) => r.verdict === "supported" || r.verdict === "contradicted").length;
+    const nothing = d.rules.filter((r) => r.verdict === "not-applicable").length;
     const score = d.rules.some((r) => r.old) ? null : d.drift.summary?.score;
     return make("div", { class: "stack" },
       make("div", { class: "row apart" }, make("h2", {}, d.title), button("Change", go("decisions", () => change(d)), { "aria-label": `Change ${d.title}` })),
@@ -178,7 +203,7 @@ function drawOverview() {
           make("div", { class: "soft small" }, "How much of what could be checked matches your rules. Serious rules count for more.")),
         make("div", {}, make("div", { class: "strong" }, "Checked"),
           make("div", { class: "figure" }, String(known), make("span", {}, ` of ${d.rules.length} ${d.rules.length === 1 ? "rule" : "rules"}`)),
-          make("div", { class: "soft small" }, "A rule that could not be checked lowers this number, never the score."))),
+          make("div", { class: "soft small" }, `A rule that could not be checked lowers this number, never the score.${nothing ? ` ${nothing === 1 ? "One rule has" : `${nothing} rules have`} nothing to check.` : ""}`))),
       ruleList([...d.rules].sort((a, b) => WORST.indexOf(a.verdict) - WORST.indexOf(b.verdict))), history(d) || "");
   }));
   $("waiting").textContent = open ? ` (${open})` : "";
@@ -189,7 +214,7 @@ function drawOverview() {
       drafts ? button("Go to Decisions", go("decisions")) : button("Add a decision", go("decisions", addDecision)));
   }
   $("next").replaceChildren(...(next.length ? [make("div", { class: "row apart" }, ...next)] : []));
-  $("kept").textContent = `${page.kept ? "Records are saved, so a restart or an update keeps them." : "Records are kept only while the app is running. A restart or an update clears them, and you read Azure again. Save a decision to a file to keep it."} This page is a check on your own decisions, not an audit.`;
+  $("kept").textContent = `${keepsRecords() ? "Records are saved, so a restart or an update keeps them." : "Records are kept only while the app is running. A restart or an update clears them, and you read Azure again. Save a decision to a file to keep it."} This page is a check on your own decisions, not an audit.`;
 }
 
 const WORST = ["contradicted", "unknown", "supported", "not-applicable"];
@@ -319,11 +344,16 @@ function decisionCard(d) {
   const waiting = d.status === "draft" || d.status === "proposed";
   const used = IN_USE.includes(d.status);
   const { subscriptionIds: subs, resourceGroupNames: groups } = d.scope;
+  const replaces = waiting ? state.decisions.filter((other) => d.supersedes.includes(other.decisionId) && IN_USE.includes(other.status)).map((other) => `“${other.title}”`) : [];
+  const start = async (event) => {
+    if (!replaces.length || await sure(`Accept “${d.title}”? It replaces ${names(replaces, 20)}, which ${replaces.length === 1 ? "is" : "are"} no longer checked from then on. This cannot be undone.`, "Accept and replace")) await act(() => accept(d.decisionId))(event);
+  };
   const report = (name, type) => act(async () => { saveFile(`${fileName(d.title)}-${name}`, (await tool("report_bundle", { decisionId: d.decisionId })).files[name], type); });
   return make("article", { class: "card pad stack" },
     make("div", { class: "row apart" },
       make("div", {}, make("h2", {}, d.title), make("p", { class: "soft" }, STATES[d.status] || `Status: ${d.status}.`)),
-      waiting && button("Accept and start checking", act(() => accept(d.decisionId)), { class: "main" })),
+      waiting && button("Accept and start checking", start, { class: "main" })),
+    replaces.length > 0 && make("p", { class: "note" }, `Accepting it replaces ${names(replaces, 20)}.`),
     d.context && make("p", {}, d.context),
     make("ul", { class: "bullets" }, d.rules.map((r) => make("li", {}, `${r.text}. `, d.status === "accepted" && make("span", { class: `strong ${r.tone}` }, r.word)))),
     make("p", { class: "soft small" }, `Covers ${groups.length ? `the resource groups ${names(groups, 5)}` : "every resource group"} in ${subs.length ? names(subs, 3) : "every subscription"}. Written ${when(d.createdAt)}${d.acceptedAt ? `, accepted ${when(d.acceptedAt)}` : ""}.`),
@@ -379,7 +409,7 @@ function drawReviews() {
         make("div", {}, make("h3", {}, "What is suggested"), make("ul", { class: "bullets" }, p.recommendedActions.map((a) => make("li", {}, a.action))))),
       isOpen(review) && make("label", { htmlFor: id }, "Your reason (optional)", make("textarea", { id, rows: 2, maxLength: 2000, value: typed.get(id) || "" })),
       isOpen(review) && make("div", { class: "row" }, button("Approve", decide("approve"), { class: "main" }), button("Decline", decide("reject")),
-        make("span", { class: "soft small" }, "Approve: we will do this. Decline: we accept it as it is.")),
+        make("span", { class: "soft small" }, "Approve: we will do this. You are asked again if a later check still finds it. Decline: we accept it as it is. You are asked again only if something new breaks the rule.")),
       p.status === "expired" && make("p", { class: "note" }, "Closed, because its decision was replaced or taken out of use."),
       answer && make("p", { class: "note" }, make("strong", {}, answer.decision === "approve" ? "Approved" : "Declined"), ` on ${when(answer.at)}. ${answer.comment ? `Reason: ${answer.comment}` : "No reason was given."}`));
   }) : [make("p", { class: "soft" }, none[reviewsShown])]));
@@ -397,7 +427,7 @@ function drawSettings() {
     ["Subscriptions it reads", page.subscriptions.join(", ") || "None", "reader_scopes"],
     ["Connected to Azure", page.canRead ? "Yes, and it can only read" : "No", ""],
     ["Reads Azure by itself", page.readEveryHours ? `Every ${hoursWord(page.readEveryHours)}` : "No, only when someone presses the button", "read_every_hours"],
-    ["Records survive a restart", page.kept ? "Yes" : "No", "keep_records"],
+    ["Records survive a restart", keepsRecords() ? "Yes" : "No", "keep_records"],
     ["A reading is kept for", limits.evidenceTtlHours ? hoursWord(limits.evidenceTtlHours) : "–", ""],
     ["Largest file it takes", limits.maxUploadBytes ? `${Math.floor(limits.maxUploadBytes / 1000000)} MB, ${limits.maxRows} rows` : "–", ""],
   ];
@@ -480,6 +510,7 @@ function act(work) {
     } finally {
       busy = false;
       if (button) button.disabled = false;
+      keepFocus(button);
     }
   };
 }
@@ -547,7 +578,8 @@ async function save(use) {
 // ------------------------------------------------------------------------------------------------------ starting
 
 async function open() {
-  [page, health] = await Promise.all([ask("/api/page"), ask("/api/health")]);
+  page = await ask("/api/page");
+  reads = Object.fromEntries((await tool("detector_list")).detectors.map((d) => [d.detectorId, d.resourceTypes]));
   $("who").textContent = signIn ? personName() : "No sign-in on this computer";
   $("sign-out").hidden = !signIn;
   $("read").disabled = !page.canRead || !page.subscriptions.length;
@@ -565,7 +597,9 @@ async function start() {
   $("more-rows").addEventListener("click", () => { view.shown += ROWS; drawRows(); });
   $("download-rows").addEventListener("click", () => saveFile("cloud-crawler-list.csv", csv(listed()), "text/csv"));
   $("add").addEventListener("click", addDecision);
-  $("cancel").addEventListener("click", editor.close);
+  $("cancel").addEventListener("click", () => { editor.close(); $("add").focus(); });
+  // Enter in a box would press the first button, which accepts the decision. That takes a press of the button itself.
+  $("editor").addEventListener("keydown", (event) => { if (event.key === "Enter" && event.target.matches("input")) event.preventDefault(); });
   $("editor").addEventListener("submit", (event) => act(() => save(event.submitter?.value === "use"))(event));
   addEventListener("hashchange", turnTo);
   try {

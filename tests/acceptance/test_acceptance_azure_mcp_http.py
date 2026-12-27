@@ -148,6 +148,8 @@ def test_an_unreachable_server_is_named_and_nothing_is_written(serve_app, quiet_
         "evidence": 0,
         "openContradictions": 0,
         "openProposals": 0,
+        "kept": "memory",
+        "saveFailed": False,
     }
     assert azmcp.requests == [] and len(identity.requests) == 1
 

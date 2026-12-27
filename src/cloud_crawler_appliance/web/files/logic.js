@@ -142,7 +142,7 @@ const tally = (values) => {
 export function suggestions(items) {
   const resources = items.filter((i) => i.kind === "resource");
   return {
-    regions: tally(resources.map((r) => r.region).filter((r) => r !== "global")), types: tally(resources.map((r) => r.type)),
+    regions: tally(resources.map((r) => r.region)), types: tally(resources.map((r) => r.type)),
     tags: tally(resources.flatMap((r) => Object.keys(r.tags || {}))), skus: tally(resources.map((r) => r.sku)),
     groups: tally(items.filter((i) => i.kind === "group").map((r) => r.text)),
   };
@@ -219,17 +219,11 @@ function why(claim, verdict, findings, counts) {
     return verdict === "supported" ? "It is assigned." : "It is not assigned to the subscription.";
   }
   if (verdict === "contradicted") return `${counts.contradicted} of ${counts.contradicted + counts.supported + counts.unknown} do not match${where ? `: ${where}` : ""}.`;
-  return verdict === "supported" ? `${counts.supported} checked, all match.` : "Nothing in scope.";
+  return verdict === "supported" ? `${counts.supported} checked, all match.` : "Nothing that was read is what this rule is about.";
 }
 
 const NONE = { contradicted: 0, unknown: 0, supported: 0, notApplicable: 0 };
 const WORST_FIRST = [["contradicted", "contradicted"], ["unknown", "unknown"], ["supported", "supported"], ["not-applicable", "notApplicable"]];
-
-// Has any reading the rule was judged on become older than the rule allows? `readAt`: evidence id to when it was read.
-function tooOld(decision, claimId, findings, readAt, now) {
-  const hours = decision.evidenceRequirements?.find((r) => r.claimId === claimId)?.maxAgeHours ?? 24;
-  return findings.some((f) => f.evidenceIds.some((id) => now - Date.parse(readAt.get(id)) > hours * 3600000));
-}
 
 // The resources behind an answer that is not "it holds", worst first.
 function hitsOf(findings) {
@@ -242,11 +236,11 @@ function hitsOf(findings) {
 
 // One line for each rule of a decision, from its last evaluation (drift_list's answer). The worst answer speaks for the
 // rule, by the counts: the findings themselves can be more than one answer carries.
-export function rulesOf(decision, drift, readAt = new Map(), now = Date.now()) {
+export function rulesOf(decision, drift, now = Date.now()) {
   return decision.claims.map((claim) => {
     const mine = drift.findings.filter((f) => f.claimId === claim.claimId);
     const counts = { ...NONE, ...drift.byClaim?.[claim.claimId] };
-    const old = tooOld(decision, claim.claimId, mine, readAt, now);
+    const old = now >= Date.parse(drift.countsUntil?.[claim.claimId]); // the app says when the first of its readings runs out
     const verdict = old ? "unknown" : WORST_FIRST.find(([, key]) => counts[key])?.[0] || "unknown";
     const reason = old ? "The last reading is too old to rely on. Read Azure to check it again." : why(claim, verdict, mine, counts) + (verdict === "contradicted" && counts.unknown ? " Part of it could not be checked." : "");
     return { claimId: claim.claimId, text: claim.statement, severity: claim.severity, verdict, old, counts, hits: hitsOf(mine), ...VERDICTS[verdict], why: reason };
@@ -276,6 +270,7 @@ export function headline(rules) {
   if (broken && unknown) return `${count(broken, "rule is", "rules are")} broken, and ${count(unknown, "rule", "rules").toLowerCase()} could not be checked`;
   if (broken) return `${count(broken, "rule is", "rules are")} broken`;
   if (unknown) return `${count(unknown, "rule", "rules")} could not be checked`;
+  if (!rules.some((r) => r.verdict === "supported")) return "Nothing was found that your rules are about";
   return "Everything checked matches your rules";
 }
 

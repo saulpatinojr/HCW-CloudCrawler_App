@@ -138,6 +138,18 @@ export function gap(rule) {
   return empty ? `“${label}” still needs: ${empty.label.split(".")[0].toLowerCase()}.` : check?.(rule.values) || "";
 }
 
+// What is odd about a rule that could be saved all the same, or "". `reads`: for each kind, the types it can answer for
+// (none given: any). `types`: those that were read.
+export function doubt(rule, { reads = {}, types = [] } = {}) {
+  if (rule.raw || !rule.types.length) return "";
+  const lower = (list) => list.map((t) => t.toLowerCase());
+  const [wanted, able, there] = [lower(rule.types), lower(reads[rule.kind] || []), lower(types)];
+  const unable = able.length && !able.includes("*") ? wanted.filter((t) => !able.includes(t)) : [];
+  if (unable.length) return `This rule cannot check ${either(unable)}. It can check ${able.join(", ")}.`;
+  const absent = there.length ? wanted.filter((t) => !there.includes(t)) : [];
+  return absent.length ? `Nothing of the type ${either(absent)} has been read. Check the spelling, or keep it for later.` : "";
+}
+
 export function toClaim(rule) {
   if (rule.raw) return rule.raw;
   return {
@@ -179,7 +191,7 @@ export const TEMPLATES = {
   cost: { label: "Cost", about: "Savings that Azure Advisor has found and nobody has taken.", make: () => [
     newRule("advisor-findings", { category: "Cost" }), newRule("advisor-findings", { category: "Cost", impact: "Medium" }, { severity: "low" })] },
   order: { label: "Order", about: "One set of regions, an owner on everything, names that follow your pattern.", make: (seen) => [
-    newRule("region-allowed", { regions: seen.regions.slice(0, 2) }, { severity: "medium" }), newRule("tag-required", { tag: "owner" }, { severity: "low" }),
+    newRule("region-allowed", { regions: [...seen.regions.filter((r) => r !== "global").slice(0, 2), ...seen.regions.filter((r) => r === "global")] }, { severity: "medium" }), newRule("tag-required", { tag: "owner" }, { severity: "low" }),
     newRule("name-pattern", { patterns: [] }, { severity: "low" })] },
   retiring: { label: "Retirements", about: "An early warning at one year, a loud one at 90 days.", make: () => [
     newRule("retirement-exposure", { within: "90" }, { severity: "critical" }), newRule("retirement-exposure", { within: "365" }, { severity: "medium" })] },
@@ -202,7 +214,8 @@ export function draftOf(decision, { copy = false } = {}) {
     context: decision.context, subscriptions: decision.scope.subscriptionIds, groups: decision.scope.resourceGroupNames,
     rules: decision.claims.map((c) => fromClaim(c, hours.get(c.claimId) ?? c.maxAgeHours)),
     rest: { ...Object.fromEntries(KEPT.map((k) => [k, decision[k]])), tagSelectors: decision.scope.tagSelectors, tenantId: decision.scope.tenantId ?? null },
-    replaces: copy ? null : { decisionId: decision.decisionId, status: decision.status },
+    // A draft may itself be waiting to replace a decision in use: what is written from it takes that over.
+    replaces: copy ? null : { decisionId: decision.decisionId, status: decision.status, takesOver: decision.status === "accepted" ? [decision.decisionId] : decision.supersedes ?? [] },
   };
 }
 
@@ -213,13 +226,14 @@ export function toDecision(draft) {
   return {
     ...rest, title: draft.title.trim(), context: draft.context.trim(), decision: claims.map((c) => `${c.statement}.`).join(" "),
     scope: { subscriptionIds: draft.subscriptions, resourceGroupNames: draft.groups, tagSelectors, tenantId }, sourceType: "human", claims,
-    supersedes: draft.replaces?.status === "accepted" ? [draft.replaces.decisionId] : [],
+    supersedes: draft.replaces?.takesOver ?? [],
   };
 }
 
 export function fromFile(data) {
-  if (typeof data?.title !== "string" || !Array.isArray(data.claims)) return null;
+  if (typeof data?.title !== "string" || !Array.isArray(data.claims) || !["string", "undefined"].includes(typeof data.context)) return null;
   const scope = { subscriptionIds: [], resourceGroupNames: [], tagSelectors: {}, ...data.scope };
+  if (![scope.subscriptionIds, scope.resourceGroupNames].every((l) => Array.isArray(l) && l.every((v) => typeof v === "string"))) return null;
   const blank = { resourceTypes: [], tagSelectors: {}, nameGlobs: [], subscriptionIds: [] };
   const claims = data.claims.map((c) => ({ parameters: {}, severity: "high", maxAgeHours: 24, ...c, expectation: { value: null, ...c.expectation }, selector: { ...blank, ...c.selector } }));
   const lists = Object.fromEntries(KEPT.map((k) => [k, data[k] ?? (k === "context" ? "" : [])]));
@@ -237,7 +251,7 @@ export function rulesFrom(item, policies = []) {
     return policy ? [newRule("policy-assignment-present", { policy })] : [];
   }
   if (item.kind === "resource") {
-    return [item.region && item.region !== "global" && newRule("region-allowed", { regions: [item.region] }), item.type && newRule("type-allowed", { mode: "never", types: [item.type] })].filter(Boolean);
+    return [item.region && item.region !== "global" && newRule("region-allowed", { regions: [item.region, "global"] }), item.type && newRule("type-allowed", { mode: "never", types: [item.type] })].filter(Boolean);
   }
   return [];
 }

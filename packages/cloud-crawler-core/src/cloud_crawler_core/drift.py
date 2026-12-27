@@ -13,9 +13,9 @@ from datetime import UTC, datetime
 
 from cloud_crawler_core.detectors import get_detector
 from cloud_crawler_core.detectors.azure_observations import current_records, cut_short
-from cloud_crawler_core.detectors.base import Detector, EvidenceDetector, scope_matches, tag_of
+from cloud_crawler_core.detectors.base import Detector, EvidenceDetector, tag_of
 from cloud_crawler_core.ids import new_id
-from cloud_crawler_core.ingest import listed_resources_of, resources_of
+from cloud_crawler_core.ingest import RESOURCE_KINDS, listed_resources_of, resources_of
 from cloud_crawler_core.models import (
     SEVERITY_WEIGHTS,
     Claim,
@@ -72,10 +72,50 @@ def _scope_state(decision: DecisionRecord, resource: NormalizedResource) -> bool
     return True
 
 
+def _in_subscriptions(decision: DecisionRecord, subscription_id: str | None) -> bool:
+    wanted = {s.lower() for s in decision.scope.subscriptionIds}
+    return not wanted or (subscription_id or "").lower() in wanted
+
+
 def _rank(evidence: Evidence) -> int:
     """A plan describes what Terraform would build, not what exists: its rows never replace the rows of any other kind
     for the same resource, whichever record is later. Among records of one rank the later record wins."""
     return 0 if evidence.kind is EvidenceKind.TF_PLAN else 1
+
+
+def _top_level(resource_id: str) -> str | None:
+    """The id of the resource itself, or of the one it is a part of (a database's server). None for what a list of
+    resources never has: a resource group, or something attached to another resource, such as a lock."""
+    parts = resource_id.lower().split("/")
+    return "/".join(parts[:9]) if parts.count("providers") == 1 and parts[5:6] == ["providers"] else None
+
+
+def _whole_lists(records: list[Evidence]) -> dict[str, tuple[datetime, set[str]]]:
+    """For each subscription whose resources were listed to the end: when, and the ids that were there."""
+    return {
+        record.subject.subscriptionId.lower(): (record.retrievedAt, {row.id for row in listed_resources_of(record)})
+        for record in sorted(records, key=lambda e: e.retrievedAt)
+        if record.subject.subscriptionId and not cut_short(record)
+    }
+
+
+def _gone(row: NormalizedResource, record: Evidence, lists: dict[str, tuple[datetime, set[str]]]) -> bool:
+    """Was the resource deleted since this record was handed in? A later, whole list of its subscription says so."""
+    listed_at, there = lists.get(row.subscriptionId or "", (None, set()))
+    top = _top_level(row.id)
+    return listed_at is not None and listed_at > record.retrievedAt and top is not None and top not in there
+
+
+def _unread(decision: DecisionRecord, claim: Claim, usable: list[Evidence]) -> bool:
+    """Is there a subscription the claim is about whose resources nothing in hand describes?"""
+    wanted = {s.lower() for s in decision.scope.subscriptionIds}
+    if claim.selector.subscriptionIds:
+        wanted &= {s.lower() for s in claim.selector.subscriptionIds}
+    for record in usable:
+        if record.kind in RESOURCE_KINDS or record.provenance.tool == GROUP_RESOURCE_LIST:
+            wanted.discard((record.subject.subscriptionId or "").lower())
+            wanted -= {row.subscriptionId for row in resources_of(record)}
+    return bool(wanted)
 
 
 def _unanswered(claim: Claim, detector: Detector, reason: str, now: datetime) -> DriftFinding:
@@ -110,10 +150,14 @@ def evaluate_decision(
             continue
         resources: dict[str, tuple[int, NormalizedResource, str]] = {}  # id -> (rank, row, the record it came from)
         undecided: dict[str, tuple[int, NormalizedResource, str]] = {}
+        usable_lists = [e for e in lists if _usable(e, requirement, now)]
+        whole = _whole_lists(usable_lists)
         out_of_scope: set[str] = set()  # ids an observed record put out of scope
         for record in usable:
             rank = _rank(record)
             for row in resources_of(record):
+                if rank > 0 and _gone(row, record, whole):
+                    continue
                 state = _scope_state(decision, row)
                 if state is False:
                     if rank > 0:
@@ -134,9 +178,19 @@ def evaluate_decision(
         # says so, which is how a resource missing from an uploaded export shows up as not known instead of not at all.
         listed: dict[str, tuple[NormalizedResource, str]] = {}
         settings_unread: dict[str, tuple[NormalizedResource, str]] = {}
-        incomplete = False
-        for record in (e for e in lists if _usable(e, requirement, now)):
-            incomplete |= cut_short(record) and scope_matches(decision.scope, record.subject.subscriptionId, None)
+        # Part of a subscription is missing: its list was cut short, or an export was and no whole list makes up for it.
+        incomplete = any(
+            cut_short(e) and _in_subscriptions(decision, e.subject.subscriptionId)
+            for e in [
+                *usable_lists,
+                *(
+                    e
+                    for e in usable
+                    if e.kind is EvidenceKind.ARG_EXPORT and (e.subject.subscriptionId or "").lower() not in whole
+                ),
+            ]
+        )
+        for record in usable_lists:
             for row in listed_resources_of(record):
                 held = resources.get(row.id) or undecided.get(row.id)
                 if row.id in out_of_scope or (held and (held[0] > 0 or not detector.from_list)):
@@ -182,8 +236,10 @@ def evaluate_decision(
             findings.extend(
                 [finding] if finding else detector.evaluate(claim, [row], evidence_ids=[evidence_id], now=now)
             )
-        if incomplete and detector.from_list:
+        if incomplete:
             findings.append(_unanswered(claim, detector, "the list of resources was cut short", now))
+        elif _unread(decision, claim, usable):
+            findings.append(_unanswered(claim, detector, "not every subscription in scope was read", now))
     contradictions = _contradictions(findings, now)
     proposals = _proposals(decision, findings, contradictions, now)
     return DriftResult(

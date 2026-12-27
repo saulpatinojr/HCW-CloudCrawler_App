@@ -1,13 +1,18 @@
 """An in-memory ledger: decisions, evidence, findings, contradictions, proposals and approvals, append-only except
-for contradiction and proposal state. Both editions use it; the App edition swaps in a persistent one later behind
-the same interface."""
+for contradiction and proposal state. Both editions use it. It reads and writes nothing itself: `dump` gives its whole
+content as plain JSON data and `load` takes it back, so an edition can keep it wherever it likes; `prune` keeps it from
+growing without end."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
+from typing import Any
+
+from pydantic import BaseModel, TypeAdapter
 
 from cloud_crawler_core.models import (
     Approval,
+    ApprovalDecision,
     Contradiction,
     ContradictionResolution,
     DecisionRecord,
@@ -27,6 +32,21 @@ KEPT_EVALUATIONS = 400  # for each decision: a year of daily checks
 
 class NotFound(KeyError):
     """A record that is not in this ledger. Callers answer 404; the id never reaches a log."""
+
+
+LEDGER_SCHEMA = "1"  # change it when a table is added or a stored shape changes, and teach `load` the older one
+# What `dump` and `load` carry: the attribute, the model of its records, and whether each id holds a list of them.
+TABLES: tuple[tuple[str, type[BaseModel], bool], ...] = (
+    ("decisions", DecisionRecord, False),
+    ("evidence", Evidence, False),
+    ("findings", DriftFinding, False),
+    ("contradictions", Contradiction, False),
+    ("proposals", ReviewProposal, False),
+    ("approvals", Approval, False),
+    ("evaluations", Evaluation, True),
+)
+KEPT_FINDINGS = 2  # the checks of each decision whose findings `prune` leaves
+KEEP_EXPIRED_EVIDENCE = timedelta(days=7)
 
 
 class InMemoryLedger:
@@ -110,7 +130,8 @@ class InMemoryLedger:
         """Keep every finding; merge contradictions by (claim, resource) so firstSeenAt survives re-evaluation; close
         an open contradiction as `fixed` when the same claim and resource now evaluate `supported`, unless the
         verdict rests on Terraform plans alone or cites a record the ledger does not hold. A proposal still open from an
-        earlier evaluation of the same claim is brought up to date, not opened a second time."""
+        earlier evaluation of the same claim is brought up to date, not opened a second time, and one a person declined
+        is not asked again while nothing new contradicts the claim."""
         for finding in result.findings:
             self.findings[finding.findingId] = finding
         past = self.evaluations.setdefault(result.decisionId, [])
@@ -148,6 +169,8 @@ class InMemoryLedger:
         }
         proposals: list[ReviewProposal] = []
         for proposal in result.proposals:
+            if self._accepted_as_it_is(proposal, merged):
+                continue
             previous = waiting.get((proposal.decisionId, proposal.kind, tuple(proposal.claimIds)))
             if previous is not None:
                 proposal = proposal.model_copy(
@@ -166,6 +189,21 @@ class InMemoryLedger:
         if len(kinds) != len(finding.evidenceIds):
             return True
         return bool(kinds) and all(kind is EvidenceKind.TF_PLAN for kind in kinds)
+
+    def _accepted_as_it_is(self, proposal: ReviewProposal, contradictions: list[Contradiction]) -> bool:
+        """Did a person already decline exactly this? Only when every contradiction behind it was open at that answer
+        and was part of what they answered: a new resource, or one that was fixed and broke again, is asked about."""
+        behind = [c for c in contradictions if c.claimId in proposal.claimIds]
+        for declined in self.list_proposals(proposal.decisionId, status=ProposalStatus.REJECTED.value):
+            if (declined.kind, declined.claimIds) != (proposal.kind, proposal.claimIds):
+                continue
+            answers = [a.at for a in self.approvals_for(declined.proposalId) if a.decision is ApprovalDecision.REJECT]
+            if answers and all(
+                c.firstSeenAt <= max(answers) and (not c.resourceId or c.resourceId in declined.impactedResourceIds)
+                for c in behind
+            ):
+                return True
+        return False
 
     def findings_for(self, decision_id: str) -> list[DriftFinding]:
         return [f for f in self.findings.values() if f.decisionId == decision_id]
@@ -208,3 +246,54 @@ class InMemoryLedger:
 
     def approvals_for(self, proposal_id: str) -> list[Approval]:
         return [a for a in self.approvals.values() if a.proposalId == proposal_id]
+
+    # keeping it
+    def dump(self) -> dict[str, Any]:
+        """Everything in the ledger as JSON-ready data. Every table is copied before it is read, so a record added
+        meanwhile by another thread does no harm."""
+        data: dict[str, Any] = {"schemaVersion": LEDGER_SCHEMA}
+        for name, _, is_list in TABLES:
+            data[name] = {
+                key: [item.model_dump(mode="json") for item in kept] if is_list else kept.model_dump(mode="json")
+                for key, kept in dict(getattr(self, name)).items()
+            }
+        data["evaluatedProposals"] = sorted(self._evaluated_proposals)
+        return data
+
+    def load(self, data: Any) -> None:
+        """Replace the content with what `dump` gave. Every record is checked by its model; anything missing, unknown
+        or of another schema version raises ValueError and leaves the ledger as it was."""
+        if not isinstance(data, dict) or data.get("schemaVersion") != LEDGER_SCHEMA:
+            raise ValueError("the kept ledger is not of a version this engine reads")
+        if set(data) != {"schemaVersion", "evaluatedProposals", *(name for name, _, _ in TABLES)}:
+            raise ValueError("the kept ledger misses a table, or has one this engine does not know")
+        try:
+            tables = {
+                name: TypeAdapter(dict[str, list[model] if is_list else model]).validate_python(data[name])
+                for name, model, is_list in TABLES
+            }
+            evaluated = TypeAdapter(set[str]).validate_python(data["evaluatedProposals"])
+        except ValueError:  # from None: the validator's own text quotes the records
+            raise ValueError("the kept ledger holds a record that is not valid") from None
+        for name, table in tables.items():
+            setattr(self, name, table)
+        self._evaluated_proposals = evaluated
+
+    def prune(self, now: datetime) -> None:
+        """Drop what no longer says anything: findings older than a decision's last two evaluations, and evidence that
+        expired over a week ago and that no kept finding, open contradiction or open proposal cites. Decisions,
+        approvals, contradictions, proposals and the summaries of past checks always stay."""
+        findings = list(self.findings.values())
+        evaluations: dict[str, set[datetime]] = {}
+        for finding in findings:
+            evaluations.setdefault(finding.decisionId, set()).add(finding.evaluatedAt)
+        kept = {decision: sorted(times)[-KEPT_FINDINGS:] for decision, times in evaluations.items()}
+        for finding in findings:
+            if finding.evaluatedAt not in kept[finding.decisionId]:
+                self.findings.pop(finding.findingId, None)
+        citing = [*self.findings.values(), *self.open_contradictions(), *self.open_proposals()]
+        cited = {evidence_id for record in citing for evidence_id in record.evidenceIds}
+        for record in list(self.evidence.values()):
+            expired = record.expiresAt is not None and record.expiresAt < now - KEEP_EXPIRED_EVIDENCE
+            if expired and record.evidenceId not in cited:
+                self.evidence.pop(record.evidenceId, None)

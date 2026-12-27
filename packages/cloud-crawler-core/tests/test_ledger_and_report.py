@@ -231,3 +231,51 @@ def test_findings_csv_keeps_commas_quotes_and_line_ends_inside_one_cell(decision
     # a finding whose claim is gone is still a row, under the claim's id
     [orphan] = findings_csv(decision.model_copy(update={"claims": []}), result)
     assert orphan["rule"] == decision.claims[0].claimId and orphan["severity"] == ""
+
+
+def test_what_a_person_declined_is_not_asked_again_until_something_new_breaks(decision, sample_export, now):
+    ledger = InMemoryLedger()
+    ledger.add_decision(decision)
+
+    def check(hours: int, *, fixed: tuple[str, ...] = (), weak: tuple[str, ...] = ()) -> list[str]:
+        at = now + timedelta(hours=hours)
+        data = [dict(r) for r in sample_export["data"]]
+        for row in data:
+            if row["name"] in fixed + weak:
+                zones, sku = row["name"] in fixed, {"name": "Standard_ZRS" if row["name"] in fixed else "Standard_LRS"}
+                row["properties"] = {**row.get("properties", {}), "zoneRedundant": zones}
+                row["sku"] = {**(row.get("sku") or {}), **(sku if "storage" in row["type"].lower() else {})}
+        ledger.add_evidence(
+            ingest(
+                kind=EvidenceKind.ARG_EXPORT,
+                evidence_class=EvidenceClass.IMPORTED,
+                payload={**sample_export, "data": data},
+                subject=Subject(scope=ScopeKind.SUBSCRIPTION),
+                provenance=SourceProvenance(sourceType=SourceType.UPLOAD),
+                authenticated=False,
+                now=at,
+            )
+        )
+        result = ledger.record(evaluate_decision(decision, ledger.evidence_for(decision, now=at), now=at))
+        assert result.summary.contradicted or set(fixed) >= {"hcw-sample-sql-01"}  # the verdict never changes for it
+        return [p.proposalId for p in result.proposals]
+
+    [asked] = check(0)
+    ledger.update_proposal(ledger.get_proposal(asked).model_copy(update={"status": ProposalStatus.REJECTED}))
+    ledger.add_approval(
+        Approval(
+            approvalId=new_id("approval"),
+            proposalId=asked,
+            decision=ApprovalDecision.REJECT,
+            actorId="sha256:x",
+            at=now + timedelta(minutes=30),
+            evidenceSnapshotHash="sha256:y",
+        )
+    )
+    assert check(1) == [] and ledger.open_proposals() == []
+    [new] = check(2, weak=("hcwsamplestprod01",))  # another resource broke
+    assert new != asked
+    ledger.update_proposal(ledger.get_proposal(new).model_copy(update={"status": ProposalStatus.EXPIRED}))
+    assert check(3) == []
+    check(4, fixed=("hcw-sample-sql-01",))
+    assert len(check(5)) == 1  # what was declined was fixed, and broke again

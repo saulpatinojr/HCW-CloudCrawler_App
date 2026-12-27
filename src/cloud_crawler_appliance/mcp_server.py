@@ -23,6 +23,8 @@ so the lab edition, which never has one, never lists it.
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -74,6 +76,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from cloud_crawler_appliance import __version__
 from cloud_crawler_appliance.config import DEFAULT_HUMAN_SCOPE
 from cloud_crawler_appliance.mcp_host import RUN_FAILURE_TEXT, AzureMcpHost, HostError, collect
+from cloud_crawler_appliance.mcp_host.errors import OVERLOADED
+from cloud_crawler_appliance.records import Records
 from cloud_crawler_appliance.security import logging as logs
 from cloud_crawler_appliance.security.entra import principal_of
 
@@ -247,6 +251,10 @@ class FindingList(BaseModel):
     byClaim: dict[str, DriftSummary] = Field(
         default_factory=dict, description="The same for each claim, counted over every finding, listed here or not"
     )
+    countsUntil: dict[str, datetime] = Field(
+        default_factory=dict,
+        description="For each claim, when the first of the evidence it was judged on stops counting",
+    )
 
 
 class ContradictionList(BaseModel):
@@ -351,6 +359,52 @@ def _human_hash(ctx: Context, supplied: str | None, policy: AuthPolicy) -> str:
     return actor
 
 
+def _counts_until(
+    ledger: InMemoryLedger, decision: DecisionRecord, findings: list[DriftFinding]
+) -> dict[str, datetime]:
+    ages = {r.claimId: timedelta(hours=r.maxAgeHours) for r in decision.evidenceRequirements}
+    until: dict[str, datetime] = {}
+    for claim_id, evidence_id in {(f.claimId, i) for f in findings for i in f.evidenceIds}:
+        record = ledger.evidence.get(evidence_id)
+        if record is None:  # dropped since, so it was long expired
+            until[claim_id] = min(f.evaluatedAt for f in findings)
+            continue
+        ends = record.retrievedAt + ages.get(claim_id, timedelta(hours=24))
+        ends = min(ends, record.expiresAt or ends)
+        until[claim_id] = min(ends, until.get(claim_id, ends))
+    return until
+
+
+def evaluate(ledger: InMemoryLedger, decision: DecisionRecord) -> DriftResult:
+    """Check one decision against the evidence in the ledger, and record the result."""
+    now = datetime.now(UTC)
+    result = ledger.record(evaluate_decision(decision, ledger.evidence_for(decision, now=now), now=now))
+    logs.log_event(
+        "drift_evaluated",
+        findings=len(result.findings),
+        contradicted=result.summary.contradicted,
+        unknown=result.summary.unknown,
+        proposals=len(result.proposals),
+    )
+    return result
+
+
+class _SavingServer(MCPServer):
+    """Keeps the records after every tool that is not read-only: the one place a tool call leads to a save."""
+
+    records: Records
+    changing_tools: set[str]
+
+    async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        if name not in self.changing_tools:
+            return await super().call_tool(name, arguments, context)
+        # A collection run takes minutes, so it does not hold the others up; it only ever adds evidence.
+        async with nullcontext() if name == "collection_run_azure" else self.records.changing:
+            result = await super().call_tool(name, arguments, context)
+        await self.records.save()
+        return result
+
+
 def build_mcp_server(
     ledger: InMemoryLedger,
     *,
@@ -358,18 +412,25 @@ def build_mcp_server(
     host: AzureMcpHost | None = None,
     observed_ttl: timedelta | None = None,
     auth: AuthPolicy | None = None,
+    records: Records | None = None,
+    reading: asyncio.Lock | None = None,
 ) -> MCPServer:
     """`observed_ttl` is the configured time to live of observed evidence (`CC_EVIDENCE_TTL_HOURS`); other classes
     keep the engine's defaults, as the setting's documentation says. `auth` says whether the tools take the actor from
-    a validated Entra token (see `_acting_hash`); None is the lab default, where the caller supplies it."""
+    a validated Entra token (see `_acting_hash`); None is the lab default, where the caller supplies it. `records` is
+    where the ledger is kept (None: memory only), and `reading` is held while Azure is being read, by hand or on the
+    timer."""
     policy = auth or AuthPolicy()
-    server = MCPServer(
+    reading = reading or asyncio.Lock()
+    server = _SavingServer(
         "cloud-crawler",
         title="Cloud Crawler",
         version=__version__,
         instructions=INSTRUCTIONS,
         website_url="https://github.com/saulpatinojr/HCW-CloudCrawler_App",
     )
+    server.records = records or Records(ledger)
+    server.changing_tools = set()
 
     def meta(caller: Caller, *, calls_azure: bool = False) -> dict[str, Any]:
         return {"callsAzure": calls_azure, "engineVersion": engine_version, "caller": caller}
@@ -384,6 +445,8 @@ def build_mcp_server(
         idempotent: bool,
         calls_azure: bool = False,
     ):
+        if not read_only:
+            server.changing_tools.add(name)
         return server.tool(
             name=name,
             title=title,
@@ -721,16 +784,7 @@ def build_mcp_server(
         decision = decision_or_error(decisionId)
         if decision.status not in IN_USE:
             raise ToolError(f"invalid_state: a {decision.status.value} decision is no longer checked")
-        now = datetime.now(UTC)
-        result = ledger.record(evaluate_decision(decision, ledger.evidence_for(decision, now=now), now=now))
-        logs.log_event(
-            "drift_evaluated",
-            findings=len(result.findings),
-            contradicted=result.summary.contradicted,
-            unknown=result.summary.unknown,
-            proposals=len(result.proposals),
-        )
-        return DriftEvaluation(result=result, engineVersion=engine_version)
+        return DriftEvaluation(result=evaluate(ledger, decision), engineVersion=engine_version)
 
     @tool(
         "drift_list",
@@ -759,6 +813,7 @@ def build_mcp_server(
             byClaim={
                 c: summarise(decision, [f for f in latest if f.claimId == c]) for c in {f.claimId for f in latest}
             },
+            countsUntil=_counts_until(ledger, decision, latest),
         )
 
     @tool(
@@ -820,8 +875,8 @@ def build_mcp_server(
     @tool(
         "review_list",
         "List review proposals",
-        "List review proposals, for one decision or all, by status (default open): what the architects are asked "
-        "to decide.",
+        "List review proposals, for one decision or all, by status (default open), newest first: what the architects "
+        "are asked to decide.",
         caller="model",
         read_only=True,
         idempotent=True,
@@ -832,7 +887,9 @@ def build_mcp_server(
         if decisionId is not None:
             decision_or_error(decisionId)
         items = sorted(
-            ledger.list_proposals(decisionId, status=status.value if status else None), key=lambda p: p.createdAt
+            ledger.list_proposals(decisionId, status=status.value if status else None),
+            key=lambda p: p.createdAt,
+            reverse=True,
         )
         return ProposalList(proposals=_page(items, limit), total=len(items))
 
@@ -963,8 +1020,10 @@ def build_mcp_server(
             actor = _human_hash(ctx, actorId, policy)
             if not subscriptionId.strip():
                 raise ToolError("invalid_request: subscriptionId is required")
+            if reading.locked():
+                raise ToolError(f"{OVERLOADED}: {RUN_FAILURE_TEXT[OVERLOADED]}")
             try:
-                async with host:
+                async with reading, host:
                     run = await collect(
                         host,
                         ledger,

@@ -24,7 +24,7 @@ evidence, never written by a model.
 > [!IMPORTANT]
 > **Not production.** This is version 0.3.0, the first implementation slice. The image is
 > published and one development deployment has run on Azure (2026-12-26), reachable from listed addresses only, and the
-> ledger is kept in memory only
+> ledger is kept in memory only, unless you say where to keep it (`CC_RECORDS_FILE` or `CC_RECORDS_BLOB_URL`)
 > ("What is built today" below and [VALIDATION.md](VALIDATION.md) say exactly what has and has not been exercised).
 
 **Full documentation:** [docs.hybridcloudworks.com/apps/cloud-crawler](https://docs.hybridcloudworks.com/apps/cloud-crawler/)
@@ -108,7 +108,8 @@ each with its own user-assigned managed identity.
 | The image release (`publish-images.yml`) | Built and switched on. `v0.2.1` is the first published image. |
 | The deployment code (`infrastructure/terraform/appliance-azure/`) | Built: two container apps, two managed identities and the read-only access the connection needs. Applied once, to a development environment (2026-12-26); CI tests it with mocked providers. |
 | The web page (`/`) | Built. Used in a real browser with made-up data; not yet used on a deployment. |
-| On-behalf-of, live collectors beyond the standard sequence, the persistent ledger, the `cost-ceiling` detector | Not yet. |
+| Keeping the records across a restart (a file, or Azure Storage) and reading Azure on a timer | Built, both off by default. Tested against stand-ins; not yet used on a deployment. |
+| On-behalf-of, live collectors beyond the standard sequence, the `cost-ceiling` detector | Not yet. |
 
 ## Detectors
 
@@ -193,7 +194,7 @@ engine (`packages/cloud-crawler-core`) unchanged as a release wheel.
 | --- | --- | --- |
 | Reaches Azure | Through Azure MCP Server 3.0.0, read-only | Never: it cannot construct an Azure credential |
 | Evidence | Collected from Azure, or ingested from files | Uploaded by a visitor |
-| Storage | In-memory ledger today (persistent ledger planned) | In memory, expires after two hours |
+| Storage | In memory, or kept in a file or in Azure Storage | In memory, expires after two hours |
 | Interface | A web page, an HTTP API and an MCP server | A small pane the website frames |
 | Docs | [Apps, Cloud Crawler](https://docs.hybridcloudworks.com/apps/cloud-crawler/) | [Add-ons, Cloud Crawler](https://docs.hybridcloudworks.com/addons/cloud-crawler/) |
 
@@ -234,7 +235,8 @@ local address Azure provides inside the container) for a token whose audience is
 registration, and sends that token with each request. It does this with one plain HTTP request and no Azure SDK
 (Microsoft Learn,
 [Managed identities in Azure Container Apps](https://learn.microsoft.com/azure/container-apps/managed-identity)).
-The token is for the Azure MCP application only. It cannot be used against Azure itself, it is kept in memory until
+That token is for the Azure MCP application only. (When the records are kept in Azure Storage, the appliance asks the
+same way for a second one, for storage.) It cannot be used against Azure itself, it is kept in memory until
 shortly before it expires, and it is never written to a log, a file, the ledger or a response. The start-up refusals
 under "Rules that do not bend" are unchanged: a managed identity needs none of those variables.
 

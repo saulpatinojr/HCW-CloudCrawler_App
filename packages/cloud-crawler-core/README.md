@@ -17,7 +17,7 @@ It is seeded and versioned here, in `HCW-CloudCrawler_App`, and adopted by
 | `normalize` | one normaliser per evidence kind; `resource_graph` for Azure Resource Graph exports, `terraform` and `terraform_types` for Terraform state (version 4) and plan (`terraform show -json`, format 1.x) through a provider-type table |
 | `detectors` | the detector registry: `zone-redundancy`, `public-access-disabled`, `private-endpoint-present`, `managed-identity` (boolean questions) and `tag-required`, `sku-allowed`, `region-allowed` (valued: the claim's expectation compares the reading with `eq`, `neq`, `in`, `exists`, `absent`, `gte`, `lte`); and the evidence-reading `advisor-findings`, `retirement-exposure`, `policy-assignment-present` over normalised Azure MCP results |
 | `drift` | `evaluate_decision`: claims × evidence → findings, contradictions, proposals, score and coverage |
-| `ledger` | `InMemoryLedger` |
+| `ledger` | `InMemoryLedger`, with `dump` and `load` (its whole content as plain JSON data, checked record by record) and `prune` |
 | `ingest` | the ingestion pipeline: validate, hash, redact, normalise, correlate, assign confidence and expiry |
 | `report` | the bundle: `report.md`, `report.json`, `NOT-AN-AUDIT.md` |
 

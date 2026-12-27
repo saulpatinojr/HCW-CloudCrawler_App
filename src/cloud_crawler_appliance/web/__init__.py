@@ -11,6 +11,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
+from cloud_crawler_appliance import __version__
 from cloud_crawler_appliance.config import Settings
 from cloud_crawler_appliance.security.entra import ENTRA_AUTHORITY
 
@@ -53,8 +54,9 @@ def _headers(settings: Settings) -> dict[str, str]:
     }
 
 
-def add_web_page(app: FastAPI, settings: Settings, *, can_read: bool) -> None:
-    """`can_read`: whether there is an Azure MCP host, so whether "Read Azure now" can work."""
+def add_web_page(app: FastAPI, settings: Settings, *, can_read: bool, kept: str) -> None:
+    """`can_read`: whether there is an Azure MCP host, so whether "Read Azure now" can work. `kept`: where the records
+    are, in the word /api/health uses."""
     headers = _headers(settings)
 
     def serve(name: str):
@@ -91,4 +93,11 @@ def add_web_page(app: FastAPI, settings: Settings, *, can_read: bool) -> None:
         own = settings.allowed_hosts or _LOOPBACK
         if host not in own and (settings.allowed_hosts or host.rpartition(":")[0] not in own):
             return JSONResponse({"error": {"code": "invalid_host", "message": "Invalid Host header"}}, status_code=421)
-        return {"subscriptions": list(settings.web_subscription_ids), "canRead": can_read}
+        return {
+            "subscriptions": list(settings.web_subscription_ids),
+            "canRead": can_read,
+            "readEveryHours": settings.read_every_hours,
+            "kept": kept,
+            "evidenceTtlHours": settings.evidence_ttl_hours,
+            "version": __version__,
+        }

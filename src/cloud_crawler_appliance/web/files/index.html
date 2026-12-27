@@ -32,7 +32,8 @@
 </header>
 
 <main class="page">
-<div class="notices"><p id="problem" class="note bad" role="alert" hidden></p><p id="done" class="note ok" role="status" hidden></p></div>
+<div class="notices"><p id="problem" class="note bad" role="alert" hidden></p><p id="done" class="note ok" role="status" hidden></p>
+<p id="unsaved" class="note bad" role="alert" hidden>The last change is not saved yet: the place the records are kept in did not take it. The app tries again at the next change. Until then a restart would lose it, so save your decisions to a file.</p></div>
 
 <section id="overview">
 <div class="head">
@@ -78,7 +79,7 @@
 <div id="templates" class="card pad stack" hidden></div>
 <form id="editor" class="stack" hidden novalidate>
 <h2 id="editor-title"></h2>
-<p id="editor-note" class="note" hidden>The decision you are changing stays in use until this one is accepted. Then this one takes its place, and the old one is kept for the record.</p>
+<p id="editor-note" class="note" hidden>The decision in use stays in use until this one is accepted. Then this one takes its place, and the old one is kept for the record.</p>
 <div id="editor-body" class="card pad stack"></div>
 <h2>Rules</h2>
 <ol id="rules-made" class="plain-list stack"></ol>

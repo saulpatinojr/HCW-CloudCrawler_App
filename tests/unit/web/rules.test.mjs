@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { readings, rulesOf } from "../../../src/cloud_crawler_appliance/web/files/logic.js";
-import { RULES, draftOf, fromFile, gap, newRule, rulesFrom, sentence, toDecision, words } from "../../../src/cloud_crawler_appliance/web/files/rules.js";
+import { RULES, TEMPLATES, doubt, draftOf, fromFile, gap, newRule, rulesFrom, sentence, toDecision, words } from "../../../src/cloud_crawler_appliance/web/files/rules.js";
 
 const real = JSON.parse(readFileSync(process.env.CC_ANSWERS, "utf8"));
 
@@ -54,6 +54,31 @@ test("a decision saved to a file opens again, and so does one of the samples", (
   const sample = JSON.parse(readFileSync(new URL("../../../samples/decision-wave-one.json", import.meta.url), "utf8"));
   assert.equal(toDecision(fromFile(sample)).claims.length, sample.claims.length);
   for (const no of [null, 3, {}, { title: "x" }, { claims: [] }, []]) assert.equal(fromFile(no), null);
+  for (const odd of [{ scope: { subscriptionIds: null } }, { scope: { resourceGroupNames: 5 } }, { scope: { resourceGroupNames: [5] } }, { context: 7 }]) assert.equal(fromFile({ ...sample, ...odd }), null, JSON.stringify(odd));
+});
+
+test("a changed draft still replaces the decision its draft was to replace", () => {
+  const { decision } = real.saved[0];
+  const draft = { ...decision, decisionId: "dec_draft", status: "draft", supersedes: [decision.decisionId] };
+  assert.deepEqual(toDecision(draftOf(draft)).supersedes, [decision.decisionId]);
+  assert.deepEqual(toDecision(draftOf({ ...draft, status: "accepted" })).supersedes, ["dec_draft"]); // the older one is out of use by then
+  assert.deepEqual(toDecision(draftOf(draft, { copy: true })).supersedes, []);
+});
+
+test("a rule limited to what it cannot check, or to what is not there, says so", () => {
+  const reads = Object.fromEntries(real.detectors.map((d) => [d.detectorId, d.resourceTypes]));
+  const on = (kind, ...types) => doubt(newRule(kind, {}, { types }), { reads, types: ["Microsoft.Storage/storageAccounts", "microsoft.web/sites"] });
+  assert.match(on("tls-minimum", "microsoft.compute/disks"), /^This rule cannot check microsoft\.compute\/disks\. It can check .*microsoft\.storage/);
+  assert.match(on("region-allowed", "microsoft.storage/storageacounts"), /^Nothing of the type microsoft\.storage\/storageacounts has been read/);
+  assert.equal(on("tls-minimum", "microsoft.storage/storageaccounts") + on("region-allowed") + on("advisor-findings", "microsoft.web/sites"), "");
+  assert.equal(doubt(newRule("region-allowed", {}, { types: ["a/b"] }), {}), ""); // nothing was read yet
+});
+
+test("resources that are nowhere in particular do not break a rule about regions", () => {
+  const [region] = TEMPLATES.order.make({ regions: ["global", "centralus", "eastus2", "westus"] });
+  assert.deepEqual(region.values.regions, ["centralus", "eastus2", "global"]);
+  assert.deepEqual(TEMPLATES.order.make({ regions: ["centralus"] })[0].values.regions, ["centralus"]);
+  assert.deepEqual(rulesFrom({ kind: "resource", region: "centralus", type: "" })[0].values.regions, ["centralus", "global"]);
 });
 
 test("what is missing is named before anything is sent", () => {
