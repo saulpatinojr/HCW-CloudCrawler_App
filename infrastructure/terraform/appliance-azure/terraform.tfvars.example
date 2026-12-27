@@ -11,8 +11,16 @@ tenant_id = "00000000-0000-0000-0000-000000000002"
 # The subscriptions the Azure MCP identity may read (Reader, nothing else).
 reader_scopes = ["/subscriptions/00000000-0000-0000-0000-000000000001"]
 
-# The Application ID URI of the appliance's own API registration (README, "Signing in with Microsoft Entra").
-appliance_auth_audience = "api://00000000-0000-0000-0000-000000000003"
+# Who may sign in to the appliance: Entra object ids of people or groups. The sign-in registration is created for you.
+sign_in_user_object_ids = ["00000000-0000-0000-0000-000000000021"]
+
+# Only if you made that registration yourself (README, "Signing in with Microsoft Entra"): its Application ID URI. The
+# line above is then ignored, and cleanup.ps1 leaves your registration alone.
+# appliance_auth_audience = "api://00000000-0000-0000-0000-000000000003"
+
+# Who may reach the appliance over the internet: your own public address, ending in /32. Leave it out to keep the
+# appliance closed. People still have to sign in.
+# appliance_allowed_ip_ranges = ["203.0.113.7/32"]
 
 # The Azure region and the short code your resource names use for it. Both are yours to choose.
 # location       = ...

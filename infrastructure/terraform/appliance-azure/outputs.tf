@@ -11,8 +11,8 @@ output "azure_mcp_app_name" {
   value = azurerm_container_app.azure_mcp.name
 }
 output "appliance_fqdn" {
-  description = "The appliance's address. Internal: only apps in the same environment can reach it."
-  value       = azurerm_container_app.appliance.ingress[0].fqdn
+  description = "The appliance's address. Reachable from appliance_allowed_ip_ranges only; with none listed, from inside the environment only."
+  value       = local.appliance_fqdn # not the app's own attribute: that lags one apply behind when the app is opened or closed
 }
 output "azure_mcp_fqdn" {
   description = "The Azure MCP app's address. Internal: only the appliance can reach it."
@@ -57,4 +57,20 @@ output "azure_mcp_audience" {
 output "azure_mcp_telemetry" {
   description = "Plain words: whether the Azure MCP container sends usage telemetry to Microsoft."
   value       = var.azure_mcp_telemetry_enabled ? "on: the server's default (usage telemetry goes to Microsoft)" : "off: AZURE_MCP_COLLECT_TELEMETRY=false"
+}
+output "appliance_auth_audience" {
+  description = "What a caller's token must be for (CC_ENTRA_AUDIENCE)."
+  value       = local.appliance_auth_audience
+}
+output "sign_in_application_client_id" {
+  description = "Client id of the sign-in registration this folder created; null when the owner supplied one."
+  value       = one(azuread_application.sign_in[*].client_id)
+}
+output "client_application_client_id" {
+  description = "Client id scripts/cloud_crawler.py signs people in with; null while the appliance is internal."
+  value       = one(azuread_application.client[*].client_id)
+}
+output "reader_scopes" {
+  description = "What the Azure MCP identity may read."
+  value       = var.reader_scopes
 }

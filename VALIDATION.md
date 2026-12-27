@@ -1017,3 +1017,24 @@ read-only, against one real subscription. No identifier or resource name from it
 **Not verified:** the hosted connection over HTTP with a managed identity (its answer is read by the same function,
 but no such answer was seen), `terraform apply`, a published image, and the coverage floor. The Azure MCP HTTP
 contract tests cannot run on Windows (`os.killpg` does not exist there).
+
+## Ran for the first image and the first deployment (2026-12-26)
+
+With the owner's approval for each step, from the owner's computer. This is the evidence ADR 0008 ("Validation") was
+waiting for. No real identifier is recorded here.
+
+| What | Result |
+| --- | --- |
+| Release `v0.2.1` | Both dry runs green on the tagged commit, `pre-tag-check.py` said `safe to tag`, then `publish-core.yml` and `publish-images.yml` succeeded on the tag |
+| The image | `docker.io/hybridcloudworks/img-cc-appliance-app@sha256:4580bb8d2b1c29539cdd62c55b436ecbce979033a53776bc6d4a020f203f8399`; Docker Hub's `v0.2.1` names the same digest |
+| `terraform apply` (from the branch that adds `sign_in.tf`) | `16 added, 0 changed, 0 destroyed`; both container apps `Running`, no restarts, both internal |
+| Azure MCP app, from inside the appliance container | `GET /health` 200; a call without a token 401. It honours its arguments and answered no redirect |
+| Appliance, from inside its container | `/api/health`: version 0.2.1, `azureConnectivity: http-managed-identity`, `auth: entra`; `POST /mcp` without a token 401 |
+| The standard collection sequence over the hosted connection | Five tools `ok`, 18 rows, no error, `identityMode: managed-identity`. It was started by a script in the container that used the appliance's own settings and code, not through its `/mcp` endpoint |
+| Opened to one address (`appliance_allowed_ip_ranges`, ADR 0009) | `3 added, 1 changed, 0 destroyed`. From that address: `/api/health` 200, `POST /mcp` without a token 401, plain HTTP redirected (301). From another address (the environment's own): 403. The Azure MCP app from outside: 404 |
+| A person using it: `scripts/cloud_crawler.py read` | The owner signed in with a browser; HTTPS on the public host name and the `api://` scope worked; the run was accepted as a person's (`trigger: operator`): 5 evidence, 18 rows, 0 errors |
+| `cleanup.ps1 -Preview` against the live deployment | Listed exactly the 16 items and removed nothing |
+
+**Not verified:** the same run with Reader removed; a person who is not listed being refused a token; `cleanup.ps1` actually removing a deployment (its
+behaviour is tested against stand-ins in `tests/unit/test_cleanup_script.py`). Its limit: an app registration that takes
+longer than a minute to appear in the directory's recycle bin would be reported gone and stay there for 30 days.

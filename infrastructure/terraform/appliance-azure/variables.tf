@@ -46,10 +46,21 @@ variable "reader_scopes" {
 
 variable "appliance_auth_audience" {
   type        = string
-  description = "The audience of the appliance's OWN sign-in (CC_ENTRA_AUDIENCE, ADR 0004): the Application ID URI of the appliance's API registration, optionally followed by a space and its client id. That registration is made by the owner (README, \"Signing in with Microsoft Entra\"); it is not the Azure MCP registration this folder creates."
+  description = "Leave unset to have this folder create the appliance's own sign-in registration (sign_in.tf), so one destroy removes it too. Set it to use a registration the owner made (README, \"Signing in with Microsoft Entra\"): its Application ID URI, optionally followed by a space and its client id (CC_ENTRA_AUDIENCE, ADR 0004). It is never the Azure MCP registration."
+  default     = null
   validation {
-    condition     = can(regex("^[^\\s,]+( [^\\s,]+)?$", var.appliance_auth_audience))
+    condition     = var.appliance_auth_audience == null || can(regex("^[^\\s,]+( [^\\s,]+)?$", var.appliance_auth_audience))
     error_message = "appliance_auth_audience must be one or two values separated by one space, for example \"api://00000000-0000-0000-0000-000000000003\"."
+  }
+}
+
+variable "sign_in_user_object_ids" {
+  type        = list(string)
+  description = "Entra object ids of the people (or groups) who may sign in to the appliance. Used only when this folder creates the sign-in registration. Nobody else in the directory can get a token for it."
+  default     = []
+  validation {
+    condition     = alltrue([for id in var.sign_in_user_object_ids : can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", id))])
+    error_message = "sign_in_user_object_ids must hold lower-case GUIDs."
   }
 }
 
@@ -103,10 +114,22 @@ variable "azure_mcp_disable_https_redirection" {
   default     = false
 }
 
-variable "appliance_external_enabled" {
-  type        = bool
-  description = "Whether the appliance is reachable from outside its Container Apps environment. Leave false: the plan refuses true until a later decision record covers the appliance's callers (ADR 0008, decision 1.5). The Azure MCP app has no such switch; it is always internal."
-  default     = false
+variable "appliance_allowed_ip_ranges" {
+  type        = list(string)
+  description = "Public IPv4 addresses that may reach the appliance from outside its environment, as CIDR ranges: \"203.0.113.7/32\" is one address. Empty (the default) keeps it internal. Callers still have to sign in (ADR 0009). The Azure MCP app has no such setting; it is always internal."
+  default     = []
+  validation {
+    condition     = alltrue([for r in var.appliance_allowed_ip_ranges : can(cidrnetmask(r)) && try(tonumber(split("/", r)[1]) >= 24, false)])
+    error_message = "appliance_allowed_ip_ranges must hold IPv4 ranges from /24 to /32, for example \"203.0.113.7/32\". Wider ranges are refused, so it is not opened to everyone by mistake."
+  }
+  validation {
+    condition     = length(var.appliance_allowed_ip_ranges) <= 10
+    error_message = "appliance_allowed_ip_ranges takes at most 10 ranges."
+  }
+  validation {
+    condition     = length(distinct(var.appliance_allowed_ip_ranges)) == length(var.appliance_allowed_ip_ranges)
+    error_message = "appliance_allowed_ip_ranges must not repeat a range."
+  }
 }
 
 variable "tags" {

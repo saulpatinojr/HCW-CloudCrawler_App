@@ -9,8 +9,8 @@
 # So this file creates no password, no certificate and no federated credential: a token for this registration is only
 # ever checked, and the registration itself never signs in anywhere.
 #
-# The appliance's OWN callers are a separate registration (ADR 0004), made by the owner as the README describes and
-# passed in as appliance_auth_audience. A token for one is not accepted by the other.
+# The appliance's OWN callers are a separate registration (ADR 0004): sign_in.tf creates it, unless the owner made one
+# as the README describes and passes it in as appliance_auth_audience. A token for one is not accepted by the other.
 
 locals {
   # Deterministic, so a re-created registration keeps the same role id and a plan never shows it as new (the same
