@@ -1091,7 +1091,7 @@ it has read real Azure.
 
 | What | Result |
 | --- | --- |
-| Tests, in groups at the same time, coverage combined | 3,365 passed, 103 skipped, 76 failed; coverage 99% (floor 96%) |
+| Tests, in groups at the same time, coverage combined | 3,371 passed, 103 skipped, 76 failed; coverage 99% (floor 96%) |
 | The 76 failures | The same as before the change: `test_publish_images.py` and `test_check_versions.py` need a Linux `bash` that this computer does not have |
 | `ruff check`, `ruff format --check`, `check-lockfiles.sh`, `check-docs-governance.py` | Clean |
 | `pytest tests/contract -m azmcp` | 3 passed with the real Azure MCP Server 3.0.0, no Azure sign-in |
@@ -1099,7 +1099,7 @@ it has read real Azure.
 | The container image, built and started with 1 GB of memory | `/api/health` and the page answered; a decision saved to a file was still there after a restart |
 | The page in Microsoft Edge, sign-in replaced by a stand-in, desktop and phone size, light and dark | Every screen walked through; no message in the browser's console and no sideways scrolling |
 | Memory while saving records | At 32 MB of records, 350 MB of the container's 1 GB; at 64 MB, 609 MB. Hence the 32 MB limit |
-| Independent reviews (reading only, by separate AI agents) | Three rounds. The first two found 12 faults in the page and 8 in how the records are kept; a second look at the fixes found 8 more, one of which could hide a broken rule from someone whose reader sees only some resource groups. All 28 are fixed with this change, each with a test where one was possible |
+| Independent reviews (reading only, by separate AI agents) | Four rounds. The first two found 12 faults in the page and 8 in how the records are kept; a second look at the fixes found 8 more, one of which could hide a broken rule from someone whose reader sees only some resource groups; a look at those fixes found 5, one of which could close a broken rule only because its uploaded file had run out. All 33 are fixed with this change, each with a test where one was possible. The last 5 fixes were tested but not reviewed again |
 
 **Not verified:** any of the new parts on a deployment; keeping records in real Azure Storage under the managed
 identity; a timed read of real Azure; how long the longer read takes on a large subscription; browsers other than Edge.

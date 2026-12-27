@@ -48,10 +48,11 @@ once, merge one before rebasing the next.
   (`CC_PARTLY_READ_SUBSCRIPTION_IDS`), and no rule about such a subscription is shown as fully checked.
 - **More answers are `unknown` instead of `supported`:** when no evidence describes a subscription in the decision's scope,
   and when an uploaded Resource Graph export was cut short by Azure's page limit.
-- A broken rule is also closed when the problem is simply no longer there: a deleted resource, an Advisor recommendation
-  that went away. Two recommendations about one resource are two problems, each asked about.
+- A broken rule is also closed when a later reading shows that the problem is no longer there: a deleted resource, an
+  Advisor recommendation that went away. It stays open when what showed it only became too old. Two recommendations about one resource are two problems, each asked about.
 - Anything uploaded that is nested more than 100 levels deep is refused (`too_large`), whatever its kind.
 - A review that a person declined is asked again only when something new breaks.
+- When two uploads disagree on whether a resource is in a decision's scope, the newer one counts.
 - Name filters in a decision's scope ignore letter case, as Azure does. `review_list` gives the newest first.
 - When two copies both changed the same decision, the copy that saves second keeps the saved one and says so
   (`ledger.changesOverruled` in `/api/health`, and a notice on the page). A save that failed is tried again every

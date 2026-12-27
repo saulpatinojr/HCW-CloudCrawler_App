@@ -131,6 +131,32 @@ def _gone(row: NormalizedResource, record: Evidence, lists: dict[str, _WholeList
     )
 
 
+def deleted_since(contradiction: Contradiction, evidence: list[Evidence]) -> bool:
+    """Does a whole list, read after the problem was last seen, show that its resource is gone?"""
+    top = _top_level(contradiction.resourceId or "")
+    if top is None:
+        return False
+    lists = [e for e in current_records(evidence) if e.provenance.tool == GROUP_RESOURCE_LIST]
+    parts = top.split("/")
+    later = _whole_lists(lists, evidence).get(parts[2])
+    return (
+        later is not None and later.at > contradiction.lastSeenAt and parts[4] in later.groups and top not in later.ids
+    )
+
+
+def still_read(decision: DecisionRecord, contradiction: Contradiction, evidence: list[Evidence], now: datetime) -> bool:
+    """Is what showed the problem still counted, so that a check that does not find it again says something? When that
+    ran out, nobody looked at the resource again. What Advisor and Azure Policy answer is about the whole scope."""
+    claim = next((c for c in decision.claims if c.claimId == contradiction.claimId), None)
+    if claim is None:
+        return False
+    if isinstance(get_detector(claim.detectorId), EvidenceDetector):
+        return True
+    requirement = _requirement_for(decision, claim)
+    held = {e.evidenceId for e in evidence if _usable(e, requirement, now)}
+    return bool(contradiction.evidenceIds) and held.issuperset(contradiction.evidenceIds)
+
+
 def _in_part(record: Evidence, wanted: set[str], whole: dict[str, _WholeList]) -> bool:
     """Does this record hold only a part of what the claim is about, with no whole list to make up for the rest?"""
     if record.provenance.tool == GROUP_RESOURCE_LIST:
@@ -200,9 +226,12 @@ def evaluate_decision(
                     continue
                 state = _scope_state(decision, row)
                 if state is False:
-                    if rank > 0:
+                    if rank > 0:  # what an earlier record said about it no longer counts
                         out_of_scope.add(row.id)
+                        resources.pop(row.id, None)
                     continue
+                if state and rank > 0:
+                    out_of_scope.discard(row.id)
                 target = resources if state else undecided
                 current = target.get(row.id)
                 if current is None or rank >= current[0]:  # a later record of the same resource wins, of equal rank

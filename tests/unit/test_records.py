@@ -652,6 +652,45 @@ def test_a_decision_is_never_left_replaced_by_one_that_was_thrown_away(decision,
     assert after.open_proposals(old) == ledger.open_proposals(old)
 
 
+def test_undoing_a_replacement_keeps_what_a_person_answered(decision, sample_export):
+    ledger, old, new = replacing(decision, accepted=True)
+    add_export(ledger, sample_export)
+    evaluate(ledger, ledger.get_decision(old))
+    [review] = ledger.open_proposals(old)
+    answer = {"proposalId": review.proposalId, "decision": "reject", "actorId": ACTOR}
+    mine = copies(ledger, ("review_decide", answer), ("adr_accept", {"decisionId": new, "actorId": ACTOR}))
+    theirs = copies(ledger, ("adr_retire", {"decisionId": new, "actorId": ACTOR}))
+    after = InMemoryLedger()
+    after.load(module.merged(ledger.dump(), mine, theirs)[0])
+    assert after.get_decision(old).status == "accepted" and after.open_contradictions(old)
+    assert after.get_proposal(review.proposalId).status == "rejected" and len(after.approvals) == 1
+
+
+def test_of_a_chain_of_replacements_the_last_one_that_stands_is_in_use(decision):
+    ledger, first, second = replacing(decision, accepted=True)
+    third = decision("third").model_copy(update={"supersedes": [second]})
+    ledger.add_decision(third)
+    mine = copies(ledger, *(("adr_accept", {"decisionId": d, "actorId": ACTOR}) for d in (second, third.decisionId)))
+    theirs = copies(ledger, ("adr_retire", {"decisionId": third.decisionId, "actorId": ACTOR}))
+    result = module.merged(ledger.dump(), mine, theirs)[0]["decisions"]
+    assert [result[d]["status"] for d in (first, second, third.decisionId)] == ["superseded", "accepted", "rejected"]
+
+
+def test_what_was_declined_before_the_other_copy_found_it_is_not_asked_again(decision, sample_export):
+    ledger, old, _ = replacing(decision, accepted=True)
+    add_export(ledger, sample_export)
+    mine = InMemoryLedger()
+    mine.load(copies(ledger, ("drift_evaluate", {"decisionId": old})))
+    [review] = mine.open_proposals(old)
+    answer = {"proposalId": review.proposalId, "decision": "reject", "actorId": ACTOR}
+    tool_calls(mine, ("review_decide", answer))
+    theirs = copies(ledger, ("drift_evaluate", {"decisionId": old}))
+    after = InMemoryLedger()
+    after.load(module.merged(ledger.dump(), mine.dump(), theirs)[0])
+    evaluate(after, after.get_decision(old))
+    assert after.open_contradictions(old) and after.open_proposals(old) == []
+
+
 def test_of_an_old_and_a_new_decision_accepted_in_two_copies_the_new_one_counts(decision):
     ledger, old, new = replacing(decision, accepted=False)
     sides = [copies(ledger, ("adr_accept", {"decisionId": key, "actorId": ACTOR})) for key in (old, new)]

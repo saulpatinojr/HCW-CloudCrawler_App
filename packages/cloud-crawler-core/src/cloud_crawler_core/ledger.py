@@ -11,6 +11,7 @@ from typing import Any
 from pydantic import BaseModel, TypeAdapter
 
 from cloud_crawler_core.detectors.azure_observations import current_records
+from cloud_crawler_core.drift import deleted_since, still_read
 from cloud_crawler_core.models import (
     Approval,
     ApprovalDecision,
@@ -135,8 +136,9 @@ class InMemoryLedger:
     # drift
     def record(self, result: DriftResult) -> DriftResult:
         """Keep every finding; merge contradictions by `contradiction_key` so firstSeenAt survives re-evaluation; close
-        an open contradiction as `fixed` when the same claim and resource now evaluate `supported`, or when the claim
-        was answered in full and no longer finds it (a deleted resource, a recommendation that went away), unless the
+        an open contradiction as `fixed` when the same claim and resource now evaluate `supported`, when a later whole
+        list shows that the resource is gone, or when the claim was answered in full and no longer finds it (a
+        recommendation that went away, a resource now outside the scope), unless the
         verdict rests on Terraform plans alone or cites a record the ledger does not hold. A proposal still open from an
         earlier evaluation of the same claim is brought up to date, not opened a second time, and one a person declined
         is not asked again while nothing new contradicts the claim."""
@@ -154,12 +156,20 @@ class InMemoryLedger:
             for f in result.findings
             if f.verdict is Verdict.SUPPORTED and not self._cannot_show_observed(f)
         }
-        # A claim that left nothing unknown would have found the problem again if it were still there.
+        # A claim that left nothing unknown would have found the problem again, if what showed it still counts.
         doubtful = {f.claimId for f in result.findings if f.verdict is Verdict.UNKNOWN or self._cannot_show_observed(f)}
         in_full = {f.claimId for f in result.findings} - doubtful
         seen = {contradiction_key(c.claimId, c.resourceId, c.observed) for c in result.contradictions}
+        decision, evidence = self.decisions.get(result.decisionId), list(self.evidence.values())
         for key, previous in list(existing.items()):
-            if key not in seen and (key in fixed or previous.claimId in in_full):
+            if key in seen:
+                continue
+            answered = previous.claimId in in_full and decision is not None
+            if (
+                key in fixed
+                or deleted_since(previous, evidence)
+                or (answered and still_read(decision, previous, evidence, result.evaluatedAt))
+            ):
                 del existing[key]
                 self.contradictions[previous.contradictionId] = previous.model_copy(
                     update={"resolvedAt": result.evaluatedAt, "resolution": ContradictionResolution.FIXED}

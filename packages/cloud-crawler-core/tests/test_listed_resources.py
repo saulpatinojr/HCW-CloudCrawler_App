@@ -11,6 +11,7 @@ import pytest
 from cloud_crawler_core.drift import evaluate_decision
 from cloud_crawler_core.hashing import sha256_text
 from cloud_crawler_core.ingest import ingest, listed_resources_of, resources_of
+from cloud_crawler_core.ledger import InMemoryLedger
 from cloud_crawler_core.models import (
     DecisionScope,
     DriftResult,
@@ -400,3 +401,59 @@ def test_a_cut_export_over_several_subscriptions_leaves_all_of_them_in_doubt():
 def test_a_name_filter_ignores_the_case_as_azure_does():
     found = judge("region-allowed", IN_CENTRAL, listed(row("app-prod-1")), selector=Selector(nameGlobs=["App-Prod-*"]))
     assert verdicts(found) == {"app-prod-1": S}
+
+
+def tls_account(name: str, version: str, **more: Any) -> dict[str, Any]:
+    return {**row(name), "properties": {"minimumTlsVersion": version}, **more}
+
+
+def ledger_for(detector_id: str, expectation: Expectation, **scope: Any):
+    """A ledger with one decision, and what adds evidence to it and checks at an hour."""
+    ledger = InMemoryLedger()
+    decision = make_decision(
+        detector_id=detector_id,
+        expectation=expectation,
+        selector=Selector(),
+        scope=DecisionScope(**{"subscriptionIds": [HERE], **scope}),
+    )
+    ledger.add_decision(decision)
+
+    def check(hours: int, *evidence: Evidence) -> DriftResult:
+        for record in evidence:
+            ledger.add_evidence(record)
+        at = NOW + timedelta(hours=hours)
+        return ledger.record(evaluate_decision(decision, ledger.evidence_for(decision, now=at), now=at))
+
+    return ledger, check
+
+
+def test_a_problem_nobody_looked_at_again_stays_open_when_its_evidence_runs_out():
+    ledger, check = ledger_for("tls-minimum", TLS_1_2)
+    check(0, export(tls_account("a", "TLS1_0")))
+    result = check(25, export(tls_account("b", "TLS1_2"), hours=20))
+    assert verdicts(result) == {"b": S}
+    assert [c.resourceId for c in ledger.open_contradictions()] == [arm("a").lower()]
+    assert check(26, export(tls_account("a", "TLS1_2"), hours=26)) and ledger.open_contradictions() == []
+
+
+def test_a_problem_of_a_deleted_resource_closes_even_when_nothing_else_is_left():
+    never = Expectation(property="type", operator=Operator.NEQ, value=STORAGE.lower())
+    ledger, check = ledger_for("type-allowed", never, resourceGroupNames=["rg-hcw-sample-prod"])
+    check(0, listed(row("a")))
+    assert len(ledger.open_contradictions()) == 1
+    # its group is not in what was read: closed to the reader, or gone. Nobody can say, so it stays
+    check(1, listed(hours=1), groups("rg-hcw-sample-other", hours=1))
+    assert len(ledger.open_contradictions()) == 1
+    check(2, listed(hours=2), groups("rg-hcw-sample-prod", hours=2))
+    assert ledger.open_contradictions() == []
+
+
+def test_the_newest_record_decides_whether_a_resource_is_in_scope():
+    inside, outside = (
+        export(tls_account("a", "TLS1_0", tags={"env": env}), hours=hours) for env, hours in (("prod", 0), ("dev", 1))
+    )
+    back = export(tls_account("a", "TLS1_0", tags={"env": "prod"}), hours=2)
+    scope = {"tagSelectors": {"env": "prod"}}
+    assert verdicts(judge("tls-minimum", TLS_1_2, inside, **scope)) == {"a": C}
+    assert C not in verdicts(judge("tls-minimum", TLS_1_2, inside, outside, **scope)).values()
+    assert verdicts(judge("tls-minimum", TLS_1_2, inside, outside, back, **scope)) == {"a": C}

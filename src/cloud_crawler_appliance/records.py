@@ -274,9 +274,13 @@ def _drop_asked_twice(result: dict[str, Any], theirs: dict[str, Any]) -> None:
         ),
     ):
         table = result.get(name, {})
-        there = {what(record) for key, record in table.items() if key in theirs[name] and is_open(record)}
+        there = {what(record): key for key, record in table.items() if key in theirs[name] and is_open(record)}
         for key in [k for k, r in table.items() if k not in theirs[name] and is_open(r) and what(r) in there]:
-            del table[key]
+            dropped = table.pop(key)
+            kept = there[what(dropped)]
+            if name == "contradictions":  # a person's answer to the earlier one is an answer to both
+                first = min(dropped["firstSeenAt"], table[kept]["firstSeenAt"], key=datetime.fromisoformat)
+                table[kept] = {**table[kept], "firstSeenAt": first}
 
 
 def _settle_replaced(result: dict[str, Any], theirs: dict[str, Any], overruled: set[str]) -> None:
@@ -286,9 +290,18 @@ def _settle_replaced(result: dict[str, Any], theirs: dict[str, Any], overruled: 
     for key, decision in list(decisions.items()):
         by = decision["supersededBy"]
         if by in overruled and decisions[by]["status"] != "accepted" and key in theirs["decisions"]:
-            decisions[key] = theirs["decisions"][key]
-            for name in ("contradictions", "proposals"):  # what was closed with it is open again
-                result[name].update({k: r for k, r in theirs[name].items() if r["decisionId"] == key})
+            if decision["acceptedAt"]:  # perhaps in this copy: that stands, only its replacement does not
+                decisions[key] = {**decision, "status": "accepted", "supersededBy": None}
+            else:
+                decisions[key] = theirs["decisions"][key]
+            # What was closed with it is open again. What a person answered stays answered.
+            for name, field, closed in (
+                ("contradictions", "resolution", ContradictionResolution.DECISION_CHANGED.value),
+                ("proposals", "status", "expired"),
+            ):
+                for k, record in theirs[name].items():
+                    if record["decisionId"] == key and result[name].get(k, record)[field] == closed:
+                        result[name][k] = record
     for decision in list(decisions.values()):
         for key in decision["supersedes"] if decision["status"] == "accepted" else ():
             if key in decisions and decisions[key]["status"] in IN_USE:
