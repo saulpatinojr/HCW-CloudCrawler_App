@@ -859,7 +859,10 @@ def test_a_half_finished_setup_is_refused_without_repeating_it(env, says):
 def test_what_is_kept_is_what_was_redacted(tmp_path, sample_export):
     """The ledger never holds the raw payload, so the file cannot either."""
     path = tmp_path / "records.json"
-    payload = {**sample_export, "data": [{**sample_export["data"][0], "tags": {"password": "do-not-keep-me"}}]}
+    payload = {
+        **sample_export,
+        "data": [{**sample_export["data"][0], "tags": dict.fromkeys(["password"], "do-not-keep-me")}],
+    }
 
     async def run() -> None:
         ledger, records = await started(FileRecords(str(path)))
