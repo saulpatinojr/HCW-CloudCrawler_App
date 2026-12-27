@@ -1,11 +1,12 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-app="cloudcrawler" data-shell="page">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Cloud Crawler</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="/web/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/web/theme.css">
 <link rel="stylesheet" href="/web/app.css">
 <script type="module" src="/web/app.js"></script>
 </head>
@@ -13,6 +14,7 @@
 <noscript><p class="plain">This page needs JavaScript. Switch it on for this address and load the page again.</p></noscript>
 
 <main id="welcome" class="welcome" hidden>
+<img src="/web/logo.svg" alt="" width="64" height="64">
 <h1>Cloud Crawler</h1>
 <p class="soft">Reads your Azure, and tells you when it stops matching what you decided. It cannot change anything in Azure.</p>
 <p id="welcome-note" class="note" role="status" hidden></p>
@@ -21,14 +23,19 @@
 </main>
 
 <div id="app" hidden>
-<header class="bar">
-<div class="bar-top">
-<div><span class="brand">Cloud Crawler</span> <span class="maker">Hybrid Cloud Works</span></div>
-<div class="who"><span id="who"></span><button type="button" id="sign-out">Sign out</button></div>
-</div>
-<nav aria-label="Main">
-<a href="#overview">Overview</a><a href="#found">What it found</a><a href="#decisions">Decisions</a><a href="#reviews">Reviews<span id="waiting"></span></a><a href="#settings">Settings</a>
+<nav class="places" aria-label="Main">
+<img class="home" src="/web/logo.svg" alt="" width="64" height="64">
+<ul>
+<li><a href="#overview"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg></span><span>Overview</span></a></li>
+<li><a href="#found" aria-label="What it found"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg></span><span>Found</span></a></li>
+<li><a href="#decisions"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6a3 3 0 0 1 3 3v12a3 3 0 0 0-3-3H3zM21 5h-6a3 3 0 0 0-3 3v12a3 3 0 0 1 3-3h6z"/></svg></span><span>Decisions</span></a></li>
+<li><a href="#reviews"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H9l-5 4zM9 11l2 2 4-4"/></svg><span id="waiting"></span></span><span>Reviews</span></a></li>
+<li><a href="#settings"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg></span><span>Settings</span></a></li>
+</ul>
 </nav>
+<header class="bar">
+<div class="brand"><img src="/web/logo.svg" alt="" width="40" height="40"><span>Cloud Crawler</span> <span class="maker">Hybrid Cloud Works</span></div>
+<div class="who"><span id="who"></span><button type="button" id="sign-out">Sign out</button></div>
 </header>
 
 <main class="page">

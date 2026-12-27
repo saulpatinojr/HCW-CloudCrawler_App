@@ -17,15 +17,26 @@ from cloud_crawler_appliance.config import Settings
 from cloud_crawler_appliance.security.entra import ENTRA_AUTHORITY
 
 FILES = Path(__file__).parent / "files"
-_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
+_TYPES = {
+    ".html": "text/html",
+    ".css": "text/css",
+    ".js": "text/javascript",
+    ".svg": "image/svg+xml",
+    ".txt": "text/plain",
+    ".woff2": "font/woff2",
+}
 ASSETS = {
     "/": "index.html",
     "/web/app.css": "app.css",
     "/web/app.js": "app.js",
     "/web/auth.js": "auth.js",
     "/web/editor.js": "editor.js",
+    "/web/figtree-OFL.txt": "figtree-OFL.txt",
+    "/web/figtree.woff2": "figtree.woff2",
     "/web/logic.js": "logic.js",
+    "/web/logo.svg": "logo.svg",
     "/web/rules.js": "rules.js",
+    "/web/theme.css": "theme.css",
     "/web/ui.js": "ui.js",
 }
 CONFIG_PATH = "/web/config.json"
@@ -44,8 +55,8 @@ def web_origins(settings: Settings) -> list[str]:
 def _headers(settings: Settings) -> dict[str, str]:
     connect = "'self'" + (f" {ENTRA_AUTHORITY}" if settings.auth_mode == "entra" else "")
     policy = (
-        f"default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src {connect}; "
-        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; "
+        f"connect-src {connect}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     )
     return {
         "Content-Security-Policy": policy,
