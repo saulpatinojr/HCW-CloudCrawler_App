@@ -67,12 +67,16 @@ async def collect(
                 actor_hash=actor_hash,
                 ttl_override=observed_ttl,
             )
+            if not isinstance(record.payload, dict) or "rows" not in record.payload:
+                # Every tool in the sequence answers with rows. An answer none could be read from is reported as
+                # a failure, never "ok, 0 rows": that would read as "Azure has nothing here".
+                raise HostError("tool_error", f"{tool} gave a result that could not be read")
         except HostError as exc:
             errors.append(exc.code)
             sources.append(RunSource(sourceType=SourceType.AZURE_MCP, tool=tool, status=exc.code))
             continue
         ledger.add_evidence(record)
-        rows = len(record.payload.get("rows", [])) if isinstance(record.payload, dict) else 0
+        rows = len(record.payload["rows"])
         evidence_count += 1
         row_count += rows
         sources.append(

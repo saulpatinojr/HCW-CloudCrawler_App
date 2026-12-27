@@ -528,6 +528,25 @@ class RecordedAzureMcpHost(AzureMcpHost):
         raise HostError("no_recording", f"no recording matches {tool} with these arguments")
 
 
+def _observed_payload(result: ToolResult) -> Any:
+    """What the tool observed. Azure MCP Server 3.0.0 leaves `structuredContent` empty and answers with one JSON
+    text, `{"status", "message", "results", "duration"}` (seen against real Azure on 2026-12-26); `results` holds
+    what the recordings carry as structured content. A status outside 2xx is the tool failing, whatever `isError`
+    says. Text that is not this wrapper is kept as text."""
+    if result.structured is not None:
+        return result.structured
+    try:
+        answer = _loads(result.text)
+    except ValueError:
+        return {"content": result.text}
+    if not isinstance(answer, dict) or type(answer.get("status")) is not int or "message" not in answer:
+        return {"content": result.text}
+    if not 200 <= answer["status"] < 300:
+        raise HostError("tool_error", f"{result.tool} answered an error")
+    results = answer.get("results")
+    return results if isinstance(results, dict) else {"content": result.text}
+
+
 def evidence_from_result(
     result: ToolResult,
     *,
@@ -538,7 +557,7 @@ def evidence_from_result(
     actor_hash: str | None = None,
     ttl_override: timedelta | None = None,
 ) -> Evidence:
-    """Observed evidence from one result: the structured content is hashed, redacted and normalised by the tool."""
+    """Observed evidence from one result: what the tool observed is hashed, redacted and normalised by the tool."""
     if result.is_error:
         raise HostError("tool_error", f"{result.tool} answered an error")
     subscription = result.arguments.get("subscription")
@@ -560,7 +579,7 @@ def evidence_from_result(
         return ingest(
             kind=EvidenceKind.AZURE_MCP_RESULT,
             evidence_class=EvidenceClass.OBSERVED,
-            payload=result.structured if result.structured is not None else {"content": result.text},
+            payload=_observed_payload(result),
             subject=subject,
             provenance=provenance,
             authenticated=True,

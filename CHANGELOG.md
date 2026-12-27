@@ -11,6 +11,74 @@ once, merge one before rebasing the next.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-26
+
+Release 0.2.1 of the App edition and of the engine `cloud-crawler-core`. It fixes the App's reading of real Azure
+MCP Server answers, and is the first version meant to be published as an image. The engine's code is the same as in
+0.2.0 apart from the version constant.
+
+### Fixed
+
+- **A collection run against real Azure stored nothing and said "ok".** Azure MCP Server 3.0.0 leaves
+  `structuredContent` empty and answers with one JSON text (`status`, `message`, `results`); the appliance read only
+  structured content, so every tool was recorded as `ok` with 0 rows. It now reads `results` from that text, treats a
+  status outside 2xx as `tool_error`, and records an answer it cannot read rows from as `tool_error` instead of an
+  empty success. The engine is unchanged, so nothing here reaches the AddOn.
+
+### Changed
+
+- **The deployment code follows the HCW naming convention and tag standard.** The resource group is
+  `rg-cont-cc-<environment>-<region>` (it was `rg-cc-appliance-<environment>-<region>-01`; nothing was ever deployed
+  under that name), every resource carries the seven standard tags, and `environment` accepts only the convention's
+  words. A Terraform test holds every name, the tags and the single resource group.
+
+- **The README opens with a banner and a visual overview.** A new SVG banner, `.github/assets/banner.svg` (the Cloud
+  Crawler amber of the Hybrid Cloud Works family), sits above status badges for the `ci`, `security` and `CodeQL`
+  workflows. The opening sections were rewritten: why the appliance exists, the five records it keeps, a Mermaid
+  diagram of how evidence, decisions and detectors meet, why Azure MCP Server is pinned at 3.0.0, how identity works
+  without a secret, what of the hosted run (ADR 0008) is built today and what is not, tables of the detectors and the
+  fifteen MCP tools (names read from `mcp_server.py`), the quick start, and how this App and its lab edition differ.
+  The operating reference below them (settings, sign-in, the real-tenant check, both release procedures) is unchanged,
+  so the tests that read it still pass. Nothing in the code changes.
+
+- **The AddOn's running note about this repository is now `UPSTREAM.md`.** On 2026-12-21 the owner approved moving the
+  add-ons' own documentation to the HCW documentation site, as this repository's moved on 2026-12-20. The AddOn
+  (`HCW-CloudCrawler_AddOn`) kept its note about what reaches it from here, but moved it from `docs/whats-new-upstream.md`
+  to `UPSTREAM.md` at its root. `CLAUDE.md` ("Keep the AddOn informed"), the pull request template, the Copilot
+  instructions and the release steps in `README.md` now name the new file. Older entries below that name the old path
+  are history. Nothing in the engine, the appliance or the workflows changes, so the AddOn's note needs no entry for
+  this; the AddOn records the move itself.
+
+- **The documentation moved to the HCW documentation site, and this repository keeps no `docs/` folder** (owner
+  decision 2026-12-20: "the wiki does not exist anymore and /docs should not [be] documentation"). The twelve guide
+  pages (product overview, architecture, security, known limitations, quick start, installation, configuration,
+  deployment, Deploy to Azure, operations, testing, troubleshooting) and the eight decision records with their template
+  are now at [docs.hybridcloudworks.com/apps/cloud-crawler](https://docs.hybridcloudworks.com/apps/cloud-crawler/),
+  written in the `docs/apps/cloud-crawler/` folder of the website repository, with a decision log of the owner's
+  decisions. Their text moved unchanged apart from the links, and from the Testing and Troubleshooting pages losing
+  the documentation-site build step described next. New decision records are written there (next number 0009). What
+  changed here:
+  - *`docs/` is gone* (22 files). Every link to it in `README.md`, `CHANGELOG.md`, `VALIDATION.md`,
+    `CONTRIBUTING.md`, `infrastructure/README.md`, `NOTICE`, the pull request template, `ci.yml` and the Terraform
+    comments now points at the site page. Older entries below that name a `docs/...` file in code style are left as
+    they were written: they say where the file was at the time.
+  - *The GitHub Pages site is retired*: `.github/workflows/pages.yml`, `scripts/build-pages.py`,
+    `tests/unit/test_build_pages.py`, the `docs` dependency group (`markdown-it-py`, still in `uv.lock` because other
+    packages need it) and the `_site` ignore lines are removed, so there is one place to read the documentation. Pages
+    is still turned on in the repository settings (checked 2026-12-20), so the last published copy stays online,
+    going stale, until the owner turns Pages off at https://github.com/saulpatinojr/HCW-CloudCrawler_App/settings/pages.
+  - *A new check refuses documentation here*: `scripts/check-docs-governance.py` fails on any file under `docs/`, on
+    Markdown outside the short list in `CLAUDE.md` ("Documentation model"), and on a relative link in those files that
+    points at nothing. `tests/unit/test_docs_governance.py` runs it on the repository in the `test` job and proves each
+    failure on a made-up tree. The pattern is the Cloud Assessor App's check of the same name.
+  - *Two tests read only the files that stay*: `test_http_host.py` and `test_auth_hardening.py` used to check that
+    settings and error codes were written in `docs/configuration.md`, `docs/troubleshooting.md`,
+    `docs/known-limitations.md`, `docs/operations.md` and ADR 0004. They now check `README.md`, `.env.example` and
+    `VALIDATION.md` only; `CLAUDE.md` says a change that makes a site page wrong updates it in a website pull request.
+  - `CLAUDE.md` gains a "Documentation model" section; `README.md` gains "Where the documentation lives" in place of
+    "The documentation site". Nothing in the engine, the appliance or the image changed, so the AddOn's
+    `docs/whats-new-upstream.md` gets a note only about where the decision records are now.
+
 ### Security
 
 - **Three locked Python packages move to releases that fix published flaws** (reported by a third-party dependency
@@ -59,55 +127,6 @@ once, merge one before rebasing the next.
   pull requests stays the second safety net. `tests/unit/test_register_expiry.py` pins the file and runs its script
   against the real register and made-up ones with the real `yq` (mikefarah's, as on GitHub's runners), and proves that
   the expression `.expired_at + " " + .id` fails there because `yq` reads the unquoted date as a timestamp.
-
-### Changed
-
-- **The README opens with a banner and a visual overview.** A new SVG banner, `.github/assets/banner.svg` (the Cloud
-  Crawler amber of the Hybrid Cloud Works family), sits above status badges for the `ci`, `security` and `CodeQL`
-  workflows. The opening sections were rewritten: why the appliance exists, the five records it keeps, a Mermaid
-  diagram of how evidence, decisions and detectors meet, why Azure MCP Server is pinned at 3.0.0, how identity works
-  without a secret, what of the hosted run (ADR 0008) is built today and what is not, tables of the detectors and the
-  fifteen MCP tools (names read from `mcp_server.py`), the quick start, and how this App and its lab edition differ.
-  The operating reference below them (settings, sign-in, the real-tenant check, both release procedures) is unchanged,
-  so the tests that read it still pass. Nothing in the code changes.
-
-- **The AddOn's running note about this repository is now `UPSTREAM.md`.** On 2026-12-21 the owner approved moving the
-  add-ons' own documentation to the HCW documentation site, as this repository's moved on 2026-12-20. The AddOn
-  (`HCW-CloudCrawler_AddOn`) kept its note about what reaches it from here, but moved it from `docs/whats-new-upstream.md`
-  to `UPSTREAM.md` at its root. `CLAUDE.md` ("Keep the AddOn informed"), the pull request template, the Copilot
-  instructions and the release steps in `README.md` now name the new file. Older entries below that name the old path
-  are history. Nothing in the engine, the appliance or the workflows changes, so the AddOn's note needs no entry for
-  this; the AddOn records the move itself.
-
-- **The documentation moved to the HCW documentation site, and this repository keeps no `docs/` folder** (owner
-  decision 2026-12-20: "the wiki does not exist anymore and /docs should not [be] documentation"). The twelve guide
-  pages (product overview, architecture, security, known limitations, quick start, installation, configuration,
-  deployment, Deploy to Azure, operations, testing, troubleshooting) and the eight decision records with their template
-  are now at [docs.hybridcloudworks.com/apps/cloud-crawler](https://docs.hybridcloudworks.com/apps/cloud-crawler/),
-  written in the `docs/apps/cloud-crawler/` folder of the website repository, with a decision log of the owner's
-  decisions. Their text moved unchanged apart from the links, and from the Testing and Troubleshooting pages losing
-  the documentation-site build step described next. New decision records are written there (next number 0009). What
-  changed here:
-  - *`docs/` is gone* (22 files). Every link to it in `README.md`, `CHANGELOG.md`, `VALIDATION.md`,
-    `CONTRIBUTING.md`, `infrastructure/README.md`, `NOTICE`, the pull request template, `ci.yml` and the Terraform
-    comments now points at the site page. Older entries below that name a `docs/...` file in code style are left as
-    they were written: they say where the file was at the time.
-  - *The GitHub Pages site is retired*: `.github/workflows/pages.yml`, `scripts/build-pages.py`,
-    `tests/unit/test_build_pages.py`, the `docs` dependency group (`markdown-it-py`, still in `uv.lock` because other
-    packages need it) and the `_site` ignore lines are removed, so there is one place to read the documentation. Pages
-    is still turned on in the repository settings (checked 2026-12-20), so the last published copy stays online,
-    going stale, until the owner turns Pages off at https://github.com/saulpatinojr/HCW-CloudCrawler_App/settings/pages.
-  - *A new check refuses documentation here*: `scripts/check-docs-governance.py` fails on any file under `docs/`, on
-    Markdown outside the short list in `CLAUDE.md` ("Documentation model"), and on a relative link in those files that
-    points at nothing. `tests/unit/test_docs_governance.py` runs it on the repository in the `test` job and proves each
-    failure on a made-up tree. The pattern is the Cloud Assessor App's check of the same name.
-  - *Two tests read only the files that stay*: `test_http_host.py` and `test_auth_hardening.py` used to check that
-    settings and error codes were written in `docs/configuration.md`, `docs/troubleshooting.md`,
-    `docs/known-limitations.md`, `docs/operations.md` and ADR 0004. They now check `README.md`, `.env.example` and
-    `VALIDATION.md` only; `CLAUDE.md` says a change that makes a site page wrong updates it in a website pull request.
-  - `CLAUDE.md` gains a "Documentation model" section; `README.md` gains "Where the documentation lives" in place of
-    "The documentation site". Nothing in the engine, the appliance or the image changed, so the AddOn's
-    `docs/whats-new-upstream.md` gets a note only about where the decision records are now.
 
 ## [0.2.0] - 2026-12-18
 

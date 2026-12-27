@@ -1,6 +1,6 @@
 [project]
 name = "cloud-crawler-core"
-version = "0.2.0"
+version = "0.2.1"
 description = "Cloud Crawler engine: evidence, decision records, deterministic drift detectors and review proposals over normalised Azure evidence. Pure functions, pydantic only, no HTTP client, no cloud SDK."
 readme = "README.md"
 license = "MIT"
