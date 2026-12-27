@@ -13,6 +13,7 @@ from cloud_crawler_core.models import (
     ContradictionResolution,
     EvidenceClass,
     EvidenceKind,
+    ProposalStatus,
     ScopeKind,
     SourceProvenance,
     SourceType,
@@ -47,7 +48,10 @@ def test_ledger_round_trip_and_contradiction_merge(decision, sample_export, now)
     assert all(c.firstSeenAt == now and c.lastSeenAt == later for c in second.contradictions)
     assert len(ledger.open_contradictions(decision.decisionId)) == 2
     assert len(ledger.findings_for(decision.decisionId)) == len(first.findings) + len(second.findings)
-    assert len(ledger.open_proposals()) == 2  # one per evaluation; proposal lifecycle comes with review_decide
+    # the open proposal is brought up to date, not opened a second time
+    assert [p.proposalId for p in ledger.open_proposals()] == [p.proposalId for p in second.proposals]
+    assert [p.proposalId for p in second.proposals] == [p.proposalId for p in first.proposals]
+    assert all(p.createdAt == now for p in second.proposals)
     assert ledger.evidence_for(decision, now=now + timedelta(days=8)) == []
     approval = Approval(
         approvalId=new_id("approval"),
@@ -58,6 +62,16 @@ def test_ledger_round_trip_and_contradiction_merge(decision, sample_export, now)
         evidenceSnapshotHash="sha256:y",
     )
     assert ledger.add_approval(approval) is approval
+    # once a person has answered, a claim that is still contradicted asks again; a proposal handed in is never replaced
+    answered = first.proposals[0].model_copy(update={"status": ProposalStatus.REJECTED})
+    ledger.update_proposal(answered)
+    handed_in = first.proposals[0].model_copy(update={"proposalId": new_id("proposal"), "title": "written by a person"})
+    ledger.proposals[handed_in.proposalId] = handed_in
+    third = ledger.record(evaluate_decision(decision, ledger.evidence_for(decision, now=later), now=later))
+    assert third.proposals[0].proposalId not in {answered.proposalId, handed_in.proposalId}
+    assert (
+        ledger.get_proposal(answered.proposalId) == answered and ledger.get_proposal(handed_in.proposalId) == handed_in
+    )
 
 
 def test_a_supported_re_evaluation_closes_the_open_contradiction(decision, sample_export, now):

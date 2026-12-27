@@ -1038,3 +1038,27 @@ waiting for. No real identifier is recorded here.
 **Not verified:** the same run with Reader removed; a person who is not listed being refused a token; `cleanup.ps1` actually removing a deployment (its
 behaviour is tested against stand-ins in `tests/unit/test_cleanup_script.py`). Its limit: an app registration that takes
 longer than a minute to appear in the directory's recycle bin would be reported gone and stay there for 30 days.
+
+## Ran for the web page (2026-12-26)
+
+Run on the owner's Windows 11 computer with made-up data only. Nothing was deployed or released.
+
+| What | Result |
+| --- | --- |
+| Tests, in 12 groups at the same time, coverage combined | 3,126 passed, 103 skipped, 76 failed; coverage 99% (floor 96%) |
+| The 76 failures | The same as before the change: `test_publish_images.py` and `test_check_versions.py` need a Linux `bash` that this computer does not have |
+| `ruff check`, `ruff format --check`, `check-lockfiles.sh`, `check-docs-governance.py` | Clean |
+| `pytest tests/contract -m azmcp` | The stdio contract with the real Azure MCP Server 3.0.0 passed; the two HTTP ones cannot run on Windows (`os.killpg`) |
+| `terraform fmt`, `validate`, `test` | Clean, valid, 23 passed |
+| `docker build` of the appliance image | Built |
+| The page in Microsoft Edge, sign-in off | Read, draft, accept, broken rules, search, answer a review: all worked; no message in the browser's console |
+| The same with a stand-in for Microsoft Entra, phone size, dark | Sign-in with PKCE, reload, sign-out, expiry and "not on the list" handled; no token in the browser's storage; no sideways scrolling |
+| Two subscriptions, one of which cannot be read | The page names what did not come back; the rules that needed it are not shown as holding |
+| Independent review of the change (reading only, by a separate AI agent) | No way around the sign-in found. It found 13 faults, mostly verdicts that could be wrong or stale; 12 are fixed with this change, the other is below |
+
+**Not verified:** a sign-in to the page with the real Microsoft Entra; the page on a deployment; `terraform apply` of the
+new redirect address and settings; browsers other than Edge.
+
+**Known limits:** a reason typed into a review is lost when the sign-in runs out before it is sent. A decision that is
+still broken after its review was answered opens a new review at the next check. The page is served from memory like the
+ledger: a restart empties what it shows.

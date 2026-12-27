@@ -32,6 +32,7 @@ class InMemoryLedger:
         self.contradictions: dict[str, Contradiction] = {}
         self.proposals: dict[str, ReviewProposal] = {}
         self.approvals: dict[str, Approval] = {}
+        self._evaluated_proposals: set[str] = set()  # those `record` stored, as opposed to handed in
 
     # decisions
     def add_decision(self, decision: DecisionRecord) -> DecisionRecord:
@@ -83,7 +84,8 @@ class InMemoryLedger:
     def record(self, result: DriftResult) -> DriftResult:
         """Keep every finding; merge contradictions by (claim, resource) so firstSeenAt survives re-evaluation; close
         an open contradiction as `fixed` when the same claim and resource now evaluate `supported`, unless the
-        verdict rests on Terraform plans alone or cites a record the ledger does not hold."""
+        verdict rests on Terraform plans alone or cites a record the ledger does not hold. A proposal still open from an
+        earlier evaluation of the same claim is brought up to date, not opened a second time."""
         for finding in result.findings:
             self.findings[finding.findingId] = finding
         existing = {(c.claimId, c.resourceId): c for c in self.contradictions.values() if c.resolvedAt is None}
@@ -111,9 +113,22 @@ class InMemoryLedger:
             else:
                 self.contradictions[contradiction.contradictionId] = contradiction
                 merged.append(contradiction)
+        waiting = {
+            (p.decisionId, p.kind, tuple(p.claimIds)): p
+            for p in self.open_proposals(result.decisionId)
+            if p.proposalId in self._evaluated_proposals
+        }
+        proposals: list[ReviewProposal] = []
         for proposal in result.proposals:
+            previous = waiting.get((proposal.decisionId, proposal.kind, tuple(proposal.claimIds)))
+            if previous is not None:
+                proposal = proposal.model_copy(
+                    update={"proposalId": previous.proposalId, "createdAt": previous.createdAt}
+                )
             self.proposals[proposal.proposalId] = proposal
-        return result.model_copy(update={"contradictions": merged})
+            self._evaluated_proposals.add(proposal.proposalId)
+            proposals.append(proposal)
+        return result.model_copy(update={"contradictions": merged, "proposals": proposals})
 
     def _cannot_show_observed(self, finding: DriftFinding) -> bool:
         """True when the ledger cannot show that the verdict rests on something observed: every record the finding

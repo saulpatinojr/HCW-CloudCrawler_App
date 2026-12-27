@@ -223,7 +223,8 @@ def test_evidence_list_and_get_carry_no_raw_payload(run):
 def test_drift_list_contradictions_and_reviews(run):
     async def body(call: Session):
         decision_id = call.decision_id
-        assert (await call("drift_list", decisionId=decision_id))["total"] == 0  # nothing evaluated yet
+        nothing = await call("drift_list", decisionId=decision_id)
+        assert nothing["total"] == 0 and nothing["summary"] is None and nothing["evaluatedAt"] is None
         evaluated = (await call("drift_evaluate", decisionId=decision_id))["result"]
         assert (await call("drift_list", decisionId=decision_id))["total"] == len(evaluated["findings"]) == 78
         assert (await call("drift_list", decisionId=decision_id, verdict="unknown"))["total"] == 0
@@ -236,8 +237,13 @@ def test_drift_list_contradictions_and_reviews(run):
         # re-evaluation keeps the same open contradictions (merged by claim and resource), not twice as many
         await call("drift_evaluate", decisionId=decision_id)
         assert (await call("contradiction_list"))["total"] == 7
+        assert (await call("drift_list", decisionId=decision_id))["total"] == 156
+        latest = await call("drift_list", decisionId=decision_id, latestOnly=True, limit=1)
+        assert latest["total"] == 78 and latest["summary"] == evaluated["summary"]  # one evaluation, never the history
+        assert latest["findings"][0]["verdict"] == "contradicted"  # what is wrong comes before the rest
+        assert sum(c["contradicted"] for c in latest["byClaim"].values()) == 7  # counted beyond the one listed
         reviews = await call("review_list", decisionId=decision_id)
-        assert reviews["total"] == 10  # one proposal per contradicted claim per evaluation; deciding closes them
+        assert reviews["total"] == 5  # one open proposal per contradicted claim, however often it is evaluated
         assert (await call("review_list", status="approved"))["total"] == 0
         assert "not_found" in (await call("review_list", decisionId="dec_missing"))["error"]
         proposal_id = reviews["proposals"][0]["proposalId"]
@@ -254,9 +260,12 @@ def test_review_decide_records_a_hashed_approval_once(run):
         proposal_id = (await call("review_list"))["proposals"][0]["proposalId"]
         blank = await call("review_decide", proposalId=proposal_id, decision="approve", actorId="")
         assert "actorId is required" in blank["error"]
-        rejected = await call(
-            "review_decide", proposalId=proposal_id, decision="reject", actorId=ACTOR, actorRole="lead"
-        )
+        shown = (await call("review_get", proposalId=proposal_id))["proposal"]["evidenceIds"]
+        answer = {"proposalId": proposal_id, "decision": "reject", "actorId": ACTOR, "actorRole": "lead"}
+        changed = await call("review_decide", **answer, seenEvidenceIds=[*shown, "ev_older"])
+        assert "conflict" in changed["error"]  # nobody answers for evidence they were not shown
+        assert (await call("review_get", proposalId=proposal_id))["proposal"]["status"] == "open"
+        rejected = await call("review_decide", **answer, seenEvidenceIds=shown)
         assert rejected["status"] == "rejected"
         approval = rejected["approval"]
         assert approval["decision"] == "reject" and approval["actorRole"] == "lead"

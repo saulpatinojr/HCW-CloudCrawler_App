@@ -14,6 +14,10 @@ output "appliance_fqdn" {
   description = "The appliance's address. Reachable from appliance_allowed_ip_ranges only; with none listed, from inside the environment only."
   value       = local.appliance_fqdn # not the app's own attribute: that lags one apply behind when the app is opened or closed
 }
+output "web_page" {
+  description = "Open this in a browser to use the appliance; null while it is closed."
+  value       = local.appliance_external && local.create_sign_in ? "https://${local.appliance_fqdn}/" : null
+}
 output "azure_mcp_fqdn" {
   description = "The Azure MCP app's address. Internal: only the appliance can reach it."
   value       = azurerm_container_app.azure_mcp.ingress[0].fqdn

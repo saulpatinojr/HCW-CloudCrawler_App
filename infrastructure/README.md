@@ -39,6 +39,9 @@ In PowerShell 7, on the computer that made the deployment:
 3. From the repository's top folder: `uv run scripts/cloud_crawler.py read`. Your browser opens once for the sign-in.
    You should see your resource groups, recommendations and policies. `tools` lists what else it can be asked.
 
+There is also a web page: `terraform -chdir=infrastructure/terraform/appliance-azure output -raw web_page` prints its
+address. Open it in a browser and choose **Sign in with Microsoft**. It exists from the first image released after 0.2.1.
+
 A home address changes now and then. The command then says "Refused (403)": repeat steps 1 and 2. To close it again,
 remove the line and apply.
 

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Cloud Crawler</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/web/app.css">
+<script type="module" src="/web/app.js"></script>
+</head>
+<body>
+<noscript><p class="plain">This page needs JavaScript. Switch it on for this address and load the page again.</p></noscript>
+
+<main id="welcome" class="welcome" hidden>
+<h1>Cloud Crawler</h1>
+<p class="soft">Reads your Azure, and tells you when it stops matching what you decided. It cannot change anything in Azure.</p>
+<p id="welcome-note" class="note" role="status" hidden></p>
+<button type="button" id="sign-in" class="main">Sign in with Microsoft</button>
+<p class="soft small">Only people on this deployment's list can sign in, and only from an address on its list.</p>
+</main>
+
+<div id="app" hidden>
+<header class="bar">
+<div class="bar-top">
+<div><span class="brand">Cloud Crawler</span> <span class="maker">Hybrid Cloud Works</span></div>
+<div class="who"><span id="who"></span><button type="button" id="sign-out">Sign out</button></div>
+</div>
+<nav aria-label="Main">
+<a href="#overview">Overview</a><a href="#found">What it found</a><a href="#decisions">Decisions</a><a href="#reviews">Reviews<span id="waiting"></span></a>
+</nav>
+</header>
+
+<main class="page">
+<p id="problem" class="note bad" role="alert" hidden></p>
+
+<section id="overview">
+<div class="head">
+<div><h1 id="headline">Loading</h1><p id="last-read" class="soft" aria-live="polite"></p></div>
+<button type="button" id="read" class="main">Read Azure now</button>
+</div>
+<ul id="missing" class="missing" hidden></ul>
+<div id="checks"></div>
+<div id="next"></div>
+<p class="soft small">Records are kept only while the app is running. A restart or an update clears them, and you read Azure again. This page is a check on your own decisions, not an audit.</p>
+</section>
+
+<section id="found" hidden>
+<div><h1>What it found</h1><p class="soft" data-last-read></p></div>
+<div class="filters">
+<label for="search">Search<input type="search" id="search" placeholder="A name or a word" autocomplete="off"></label>
+<div id="kinds" class="kinds" role="group" aria-label="Show"></div>
+</div>
+<div class="card scroll">
+<table>
+<thead><tr><th scope="col">Kind</th><th scope="col">What it says</th><th scope="col">Where</th></tr></thead>
+<tbody id="rows"></tbody>
+</table>
+<p id="no-rows" hidden></p>
+</div>
+</section>
+
+<section id="decisions" hidden>
+<div class="head">
+<div><h1>Decisions</h1><p class="soft">What you decided about your Azure. Each one holds rules that are checked every time Azure is read.</p></div>
+<button type="button" id="add" class="main" aria-expanded="false" aria-controls="new">Add a decision</button>
+</div>
+<form id="new" class="card pad" hidden>
+<label for="new-name">Name<input type="text" id="new-name" maxlength="120" required></label>
+<fieldset>
+<legend>Rules to check</legend>
+<label class="tick"><input type="checkbox" id="rule-advisor" checked>No high-impact reliability recommendation is open</label>
+<label class="tick"><input type="checkbox" id="rule-retirement" checked>Nothing depends on a service retiring within 180 days</label>
+<label class="tick"><input type="checkbox" id="rule-policy">A policy stays assigned to the subscription</label>
+<label for="policy" id="policy-label" hidden>Which policy<select id="policy"></select></label>
+<p id="policy-none" class="soft small" hidden>No policy assigned directly to a subscription has been read yet. Read Azure first.</p>
+</fieldset>
+<div class="row"><button type="submit" class="main">Save as a draft</button><span class="soft small">A draft counts for nothing until a person accepts it.</span></div>
+</form>
+<div id="decision-list" class="stack"></div>
+</section>
+
+<section id="reviews" hidden>
+<div><h1>Reviews</h1><p class="soft">When a rule is broken, the app suggests what to do and a person answers. Your answer is recorded. Nothing in Azure changes.</p></div>
+<div id="review-list" class="stack"></div>
+</section>
+</main>
+</div>
+</body>
+</html>

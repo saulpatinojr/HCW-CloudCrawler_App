@@ -107,7 +107,8 @@ each with its own user-assigned managed identity.
 | The hosted connection (`CC_AZMCP_MODE=http`) | Built, **off by default**. Tested against a fake server and a fake identity, and against the real 3.0.0 server on `127.0.0.1`. Run once on Azure with a real managed identity (2026-12-26). |
 | The image release (`publish-images.yml`) | Built and switched on. `v0.2.1` is the first published image. |
 | The deployment code (`infrastructure/terraform/appliance-azure/`) | Built: two container apps, two managed identities and the read-only access the connection needs. Applied once, to a development environment (2026-12-26); CI tests it with mocked providers. |
-| On-behalf-of, live collectors beyond the standard sequence, the persistent ledger, the `cost-ceiling` detector, an operator pane | Not yet. |
+| The web page (`/`) | Built. Used in a real browser with made-up data; not yet used on a deployment. |
+| On-behalf-of, live collectors beyond the standard sequence, the persistent ledger, the `cost-ceiling` detector | Not yet. |
 
 ## Detectors
 
@@ -139,7 +140,7 @@ The MCP endpoint is streamable HTTP, stateless, at `/mcp`. Every tool carries an
 | `evidence_ingest` | Validate, hash, redact, normalise and store an artifact or an Azure MCP result | model |
 | `evidence_list` / `evidence_get` | List evidence without payloads / read one record | model |
 | `drift_evaluate` | Run every claim's detector of one decision against the ledger | model |
-| `drift_list` | List the findings for one decision, optionally by verdict | model |
+| `drift_list` | List the findings for one decision, optionally by verdict or only those of the newest check (`latestOnly`), with that check's time and score | model |
 | `contradiction_list` | List open contradictions | model |
 | `review_propose` | Open a review proposal | model |
 | `review_list` / `review_get` | List review proposals / read one with its approval trail | model |
@@ -172,7 +173,7 @@ AZURE_TOKEN_CREDENTIALS=AzureCliCredential CC_AZMCP_MODE=stdio uv run python -m 
 ```
 
 Then `GET http://127.0.0.1:8080/api/health` answers a flat document with `id`, `version` and `edition` at the top
-level, and the MCP endpoint is `http://127.0.0.1:8080/mcp`. The same commands are `make run`, `make run-recorded` and
+level, the MCP endpoint is `http://127.0.0.1:8080/mcp`, and the web page is `http://127.0.0.1:8080/`. The same commands are `make run`, `make run-recorded` and
 `make run-stdio`.
 
 Run the Azure MCP contract test on its own (it downloads the server from npm; no Azure sign-in, because only
@@ -193,12 +194,15 @@ engine (`packages/cloud-crawler-core`) unchanged as a release wheel.
 | Reaches Azure | Through Azure MCP Server 3.0.0, read-only | Never: it cannot construct an Azure credential |
 | Evidence | Collected from Azure, or ingested from files | Uploaded by a visitor |
 | Storage | In-memory ledger today (persistent ledger planned) | In memory, expires after two hours |
-| Interface | Headless: an HTTP API and an MCP server | A small pane the website frames |
+| Interface | A web page, an HTTP API and an MCP server | A small pane the website frames |
 | Docs | [Apps, Cloud Crawler](https://docs.hybridcloudworks.com/apps/cloud-crawler/) | [Add-ons, Cloud Crawler](https://docs.hybridcloudworks.com/addons/cloud-crawler/) |
 
-There is no user interface here by design. In the approved design the website owns sign-in, the pickers, the chat and
-the approvals; an enterprise package might one day add its own sign-in and chat loop here, and neither is built. The
-design itself is the proposal
+The web page is for the people who run this appliance: it reads the subscription, shows what Azure said, turns it into
+decisions and asks for a review when one is broken
+([ADR 0010](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0010-the-appliance-serves-its-own-web-page/)).
+With sign-in off it is always there, on this computer only. With sign-in on it is off until `CC_WEB_CLIENT_ID` names the
+app registration people sign in with; `CC_WEB_SUBSCRIPTION_IDS` lists the subscriptions it offers. It has no chat, and
+the website does not use it. The approved design is the proposal
 [Azure Architecture MCP Appliance on Azure MCP Server 3.0](https://docs.hybridcloudworks.com/architecture/azure-architecture-mcp-appliance/);
 its roadmap is section 22.
 

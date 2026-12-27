@@ -117,7 +117,9 @@ ENTRA_KEYS = (
     "CC_ENTRA_CLOCK_SKEW_SECONDS",
     "CC_ENTRA_JWKS_CACHE_SECONDS",
     "CC_AUTH_REQUIRED_ROLES",
+    "CC_WEB_CLIENT_ID",
 )
+MAX_WEB_SUBSCRIPTIONS = 50
 # The loud opt-out that lets sign-in stay off on a non-loopback address (ADR 0004, amendment 2026-10-26).
 ALLOW_UNAUTHENTICATED_KEY = "CC_ALLOW_UNAUTHENTICATED_NON_LOOPBACK"
 MAX_ROLES = 32
@@ -151,6 +153,14 @@ def _roles(env: Mapping[str, str], key: str) -> tuple[str, ...]:
     if len(roles) > MAX_ROLES:
         raise ValueError(f"{key} may list at most {MAX_ROLES} roles")
     return roles
+
+
+def _guids(env: Mapping[str, str], key: str) -> tuple[str, ...]:
+    """Ids, comma or space separated, lower-cased."""
+    values = tuple(dict.fromkeys(env.get(key, "").replace(",", " ").lower().split()))
+    if not all(_GUID.match(v) for v in values) or len(values) > MAX_WEB_SUBSCRIPTIONS:
+        raise ValueError(f"{key} must hold ids (GUIDs), at most {MAX_WEB_SUBSCRIPTIONS}")
+    return values
 
 
 def _bind_host(env: Mapping[str, str], key: str) -> str:
@@ -205,6 +215,21 @@ class Settings:
     auth_required_roles: tuple[str, ...] = ()
     # Off only. The appliance refuses to start with sign-in off on a non-loopback address unless this is true.
     allow_unauthenticated_non_loopback: bool = False
+    # The web page (ADR 0010). With sign-in on it exists only when this names the public client people sign in with;
+    # with sign-in off (this computer only) it is always there. Neither value is a secret.
+    web_client_id: str = ""
+    # The subscriptions the page reads. Shown only to someone signed in.
+    web_subscription_ids: tuple[str, ...] = ()
+
+    @property
+    def web_page(self) -> bool:
+        return self.auth_mode == "off" or bool(self.web_client_id)
+
+    @property
+    def web_scope(self) -> str:
+        """The scope the page asks a token for: this API's, on its `api://` audience."""
+        audience = next((a for a in self.entra_audience if a.startswith("api://")), "")
+        return f"{audience}/{self.entra_human_scope}" if audience else ""
 
     def _check_azmcp(self) -> None:
         if self.azmcp_mode not in AZMCP_MODES:
@@ -286,6 +311,10 @@ class Settings:
                 )
             if self.allow_unauthenticated_non_loopback:
                 raise ValueError(f"{ALLOW_UNAUTHENTICATED_KEY} is only for CC_AUTH_MODE=off; remove it")
+            if self.web_client_id and not _GUID.match(self.web_client_id):
+                raise ValueError("CC_WEB_CLIENT_ID must be the client id (a GUID) of the app people sign in with")
+            if self.web_client_id and not self.web_scope:
+                raise ValueError("CC_WEB_CLIENT_ID needs an api:// value in CC_ENTRA_AUDIENCE to ask a token for")
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -324,4 +353,6 @@ class Settings:
             bind_host=_bind_host(env, "CC_BIND_HOST"),
             auth_required_roles=_roles(env, "CC_AUTH_REQUIRED_ROLES"),
             allow_unauthenticated_non_loopback=allow,
+            web_client_id=env.get("CC_WEB_CLIENT_ID", "").strip().lower(),
+            web_subscription_ids=_guids(env, "CC_WEB_SUBSCRIPTION_IDS"),
         )

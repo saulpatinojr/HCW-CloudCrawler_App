@@ -115,7 +115,7 @@ def test_each_app_has_its_own_identity_and_reader_goes_to_the_azure_mcp_identity
 
 
 def test_the_appliance_receives_only_settings_that_config_reads_and_no_azure_variable():
-    settings = block(MAIN, "  appliance_env = {")
+    settings = MAIN[MAIN.index("  appliance_env = merge(") : MAIN.index("  azure_mcp_env = merge(")]
     names = re.findall(r"(?m)^\s+([A-Z][A-Z0-9_]*)\s+=", settings)
     assert names == [
         "PORT",
@@ -128,6 +128,8 @@ def test_the_appliance_receives_only_settings_that_config_reads_and_no_azure_var
         "CC_AZMCP_AUTH",
         "CC_AZMCP_AUDIENCE",
         "CC_AZMCP_IDENTITY_CLIENT_ID",
+        "CC_WEB_CLIENT_ID",
+        "CC_WEB_SUBSCRIPTION_IDS",
     ]
     assert not [n for n in names if n.startswith("AZURE_")], "the appliance is given no AZURE_* variable (decision 2.5)"
     config = (ROOT / "src" / "cloud_crawler_appliance" / "config.py").read_text(encoding="utf-8")
