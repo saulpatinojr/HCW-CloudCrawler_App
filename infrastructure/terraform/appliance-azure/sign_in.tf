@@ -62,7 +62,8 @@ resource "azuread_app_role_assignment" "sign_in_user" {
 
 # What people sign in WITH once the appliance is open (ADR 0009, 0010): the web page and the program
 # scripts/cloud_crawler.py. A public client: both run on a person's own computer, so it has no password or certificate.
-# The answer goes back to the page's own address, or to that computer (http://localhost), and nowhere else. It is an application of its own so that no other program, the Azure CLI
+# The answer goes back to the page's own address, or to that computer (http://localhost), and nowhere else.
+# It is an application of its own so that no other program, the Azure CLI
 # included, has to be allowed to ask without a consent screen.
 resource "azuread_application" "client" {
   count                   = local.create_sign_in && local.appliance_external ? 1 : 0

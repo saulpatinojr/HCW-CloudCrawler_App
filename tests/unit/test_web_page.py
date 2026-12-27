@@ -110,6 +110,22 @@ def test_on_this_computer_the_page_works_without_a_sign_in():
 
 
 @pytest.mark.parametrize(
+    ("env", "host", "status"),
+    [
+        ({}, "localhost:8080", 200),
+        ({}, "[::1]:8080", 200),
+        ({}, "127.0.0.1", 200),
+        ({}, "elsewhere.example.test:8080", 421),
+        ({"CC_ALLOWED_HOSTS": HOST}, HOST, 200),
+        ({"CC_ALLOWED_HOSTS": HOST}, "127.0.0.1:8080", 421),
+    ],
+)
+def test_the_pages_own_route_answers_to_the_appliances_names_only(env, host, status):
+    with TestClient(create_app(env={"CC_LOG_SILENT": "1", **env}), base_url=f"http://{host}") as client:
+        assert client.get("/api/page").status_code == status
+
+
+@pytest.mark.parametrize(
     ("env", "host", "origin", "status"),
     [
         ({"CC_ALLOWED_HOSTS": HOST}, HOST, f"https://{HOST}", 200),

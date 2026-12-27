@@ -25,7 +25,7 @@ and agents follow the same rules. `README.md` is the overview.
 | `tests/` | Unit, security, acceptance and contract suites (the engine also has tests under its own folder). |
 | `infrastructure/docker/` | The appliance image and its pinned base image. |
 | `.github/workflows/` | CI, security scans, the weekly image scan, CodeQL, dependency review and the release workflows. |
-| (no `docs/` folder) | The guides and the decision records are on the [HCW documentation site](https://docs.hybridcloudworks.com/apps/cloud-crawler/), written in the website repository. A new decision record copies the [template](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/template/); the next number is 0009. `scripts/check-docs-governance.py` refuses Markdown outside the short list in `CLAUDE.md`. |
+| (no `docs/` folder) | The guides and the decision records are on the [HCW documentation site](https://docs.hybridcloudworks.com/apps/cloud-crawler/), written in the website repository. A new decision record copies the [template](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/template/); the next number is 0011. `scripts/check-docs-governance.py` refuses Markdown outside the short list in `CLAUDE.md`. |
 
 ## Set up and check your change
 

@@ -13,6 +13,15 @@ once, merge one before rebasing the next.
 
 ### Added
 
+- **A web page.** Open the appliance's address in a browser to read the subscription, see what Azure said, make
+  decisions from it and answer reviews (ADR 0010). With sign-in off it is there on this computer only. With sign-in on
+  it needs `CC_WEB_CLIENT_ID`; `CC_WEB_SUBSCRIPTION_IDS` lists the subscriptions it offers. The deployment sets both
+  when the appliance is open to an address, and `terraform output web_page` prints where it is. The page keeps the
+  sign-in in the browser tab's memory only.
+- `drift_list` takes `latestOnly`, and its answer also says when the newest check ran and how it scored, overall and for
+  each claim (`evaluatedAt`, `summary`, `byClaim`).
+- `review_decide` takes `seenEvidenceIds`. A later check can update an open review; with this, an answer given to an
+  older version of it is refused.
 - **A deployment can be opened to your own address.** `appliance_allowed_ip_ranges` lets the listed public addresses
   reach the appliance, and nobody else; sign-in is still required, and a range wider than /24 is refused. It replaces
   `appliance_external_enabled`, which could never be switched on. The Azure MCP container stays closed (ADR 0009).
@@ -28,6 +37,19 @@ once, merge one before rebasing the next.
 ### Changed
 
 - Removing the deployment also removes its Log Analytics workspace for good, instead of keeping it recoverable.
+- **One open review per broken decision (engine).** Checking again updates the open review instead of adding a copy. One
+  that a person has answered is left alone, and a later check that is still broken opens a new one.
+
+### Fixed
+
+- **A fixed recommendation no longer counts as broken (engine).** Only the newest reading of each question is judged;
+  before, a recommendation Azure had already closed kept its decision broken for up to a day.
+- **What was not read no longer counts as "nothing found" (engine).** These are now `unknown`, which lowers coverage and
+  never the score: a question no query asked, a subscription in scope that did not answer, an answer that was cut
+  short, a retirement window longer than the query looked ahead, and a recommendation with no status.
+- **A recommendation two queries return is counted once (engine).**
+- **`policy-assignment-present` finds an assignment at a management group, and one at the subscription when the decision
+  names resource groups (engine).** Both were reported as missing.
 
 ## [0.2.1] - 2026-12-26
 

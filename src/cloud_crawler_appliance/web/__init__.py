@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
 from cloud_crawler_appliance.config import Settings
@@ -82,5 +82,10 @@ def add_web_page(app: FastAPI, settings: Settings, *, can_read: bool) -> None:
         return JSONResponse({"signIn": sign_in}, headers=headers)
 
     @app.get("/api/page")
-    def page() -> dict:
+    def page(request: Request):
+        # The rule /mcp has: without it, a site that points its own name at this computer could read the answer.
+        host = request.headers.get("host", "").lower()
+        own = settings.allowed_hosts or _LOOPBACK
+        if host not in own and (settings.allowed_hosts or host.rpartition(":")[0] not in own):
+            return JSONResponse({"error": {"code": "invalid_host", "message": "Invalid Host header"}}, status_code=421)
         return {"subscriptions": list(settings.web_subscription_ids), "canRead": can_read}

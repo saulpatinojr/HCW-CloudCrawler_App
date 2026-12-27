@@ -205,6 +205,9 @@ class FindingList(BaseModel):
     total: int
     evaluatedAt: datetime | None = Field(default=None, description="When the decision was last evaluated")
     summary: DriftSummary | None = Field(default=None, description="Score and coverage of that last evaluation")
+    byClaim: dict[str, DriftSummary] = Field(
+        default_factory=dict, description="The same for each claim, counted over every finding, listed here or not"
+    )
 
 
 class ContradictionList(BaseModel):
@@ -641,8 +644,8 @@ def build_mcp_server(
         "drift_list",
         "List drift findings",
         "List the findings recorded for one decision, optionally by verdict (supported, contradicted, unknown, "
-        "not-applicable), newest evaluation first. latestOnly keeps the last evaluation's findings; summary is always "
-        "that evaluation's score and coverage.",
+        "not-applicable), newest evaluation first and what is contradicted before the rest. latestOnly keeps the last "
+        "evaluation's findings; summary and byClaim are always that evaluation's score and coverage.",
         caller="model",
         read_only=True,
         idempotent=True,
@@ -655,12 +658,15 @@ def build_mcp_server(
         evaluated_at = max((f.evaluatedAt for f in recorded), default=None)
         latest = [f for f in recorded if f.evaluatedAt == evaluated_at]
         findings = [f for f in (latest if latestOnly else recorded) if verdict is None or f.verdict is verdict]
-        findings.sort(key=lambda f: f.evaluatedAt, reverse=True)
+        findings.sort(key=lambda f: (f.evaluatedAt, f.verdict is Verdict.CONTRADICTED), reverse=True)
         return FindingList(
             findings=_page(findings, limit),
             total=len(findings),
             evaluatedAt=evaluated_at,
             summary=summarise(decision, latest) if latest else None,
+            byClaim={
+                c: summarise(decision, [f for f in latest if f.claimId == c]) for c in {f.claimId for f in latest}
+            },
         )
 
     @tool(
@@ -754,7 +760,9 @@ def build_mcp_server(
         "Decide a review proposal",
         "Approve or reject an open review proposal on behalf of a person. actorId is the person's object id and is "
         "stored only as a hash; when the server requires sign-in it comes from the token and a typed value must "
-        "match it. The approval records the hash of the evidence the proposal rested on.",
+        "match it. The approval records the hash of the evidence the proposal rested on. A later check can bring an "
+        "open proposal up to date: pass seenEvidenceIds, the evidenceIds the person was shown, and the answer is "
+        "refused when they are no longer the proposal's.",
         caller="human",
         read_only=False,
         idempotent=False,
@@ -765,6 +773,7 @@ def build_mcp_server(
         actorId: str = "",
         comment: str = "",
         actorRole: str = "architect",
+        seenEvidenceIds: list[str] | None = None,
         *,
         ctx: Context,
     ) -> Decided:
@@ -775,6 +784,8 @@ def build_mcp_server(
             raise ToolError("not_found: no such proposal") from None
         if proposal.status is not ProposalStatus.OPEN:
             raise ToolError(f"invalid_state: the proposal is {proposal.status.value}, not open")
+        if seenEvidenceIds is not None and set(seenEvidenceIds) != set(proposal.evidenceIds):
+            raise ToolError("conflict: this review changed after it was shown. Read it again, then answer")
         now = datetime.now(UTC)
         hashes = []
         for evidence_id in proposal.evidenceIds:

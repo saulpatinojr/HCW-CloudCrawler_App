@@ -38,7 +38,7 @@ deployment and the proving ground. The design is the website proposal
   (`tests/security/test_no_secrets.py` enforces the identifiers).
 - Owner-pasteable commands: no placeholders; bash and PowerShell both acceptable; say which shell.
 - ADRs are written on the documentation site, in `docs/apps/cloud-crawler/decisions/` of the website repository, from
-  the template there (next number: 0009), and listed in that folder's `decision-log.md`; see "Documentation model".
+  the template there (next number: 0011), and listed in that folder's `decision-log.md`; see "Documentation model".
   Record limitations in `VALIDATION.md`. Keep `CHANGELOG.md` current in the same pull request. Pull requests open
   ready for review and follow `.github/PULL_REQUEST_TEMPLATE.md`.
 - **Keep the AddOn informed.** The AddOn (`saulpatinojr/HCW-CloudCrawler_AddOn`) adopts the engine from this repository, so

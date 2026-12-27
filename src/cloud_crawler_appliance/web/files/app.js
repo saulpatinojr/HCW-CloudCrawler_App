@@ -1,7 +1,7 @@
 import { SignInNeeded, bearer, finishSignIn, forget, leaveToSignIn, personName, wasSignedIn } from "/web/auth.js";
 import {
-  KINDS, headline, lastPart, matching, missingLists, names, newDecision, newestRuns, policyChoices, readings, refusalText,
-  reviewTitle, rulesOf,
+  KINDS, headline, lastPart, matching, missingLists, names, newDecision, newestRuns, policyChoices, readingProblem, readings,
+  refusalText, reviewTitle, rulesOf, unanswered,
 } from "/web/logic.js";
 
 const $ = (id) => document.getElementById(id);
@@ -75,12 +75,13 @@ async function load() {
     tool("evidence_list", { kind: "azure-mcp-result", limit: 200 }),
   ]);
   const runs = newestRuns(evidence.evidence);
+  const readAt = new Map(evidence.evidence.map((e) => [e.evidenceId, e.retrievedAt]));
   const [decisions, answers, records] = await Promise.all([
     Promise.all(listed.decisions.map(async ({ decisionId }) => {
       const [decision, drift] = await Promise.all([
         tool("adr_get", { decisionId }), tool("drift_list", { decisionId, latestOnly: true, limit: 200 }),
       ]);
-      return { ...decision, drift, rules: rulesOf(decision, drift.findings) };
+      return { ...decision, drift, rules: rulesOf(decision, drift, readAt) };
     })),
     Promise.all(reviews.proposals.map((p) => (p.status === "open" ? { proposal: p, approvals: [] } : tool("review_get", { proposalId: p.proposalId })))),
     Promise.all(runs.map((run) => Promise.all(run.ids.map(async (evidenceId) => (await tool("evidence_get", { evidenceId })).evidence)))),
@@ -118,7 +119,7 @@ function drawOverview() {
   $("missing").replaceChildren(...missing.map((m) => make("li", {}, m)));
   $("checks").replaceChildren(...live.map((d) => {
     const known = d.rules.filter((r) => r.verdict !== "unknown").length;
-    const score = d.drift.summary?.score;
+    const score = d.rules.some((r) => r.old) ? null : d.drift.summary?.score;
     return make("div", {},
       make("h2", {}, d.title),
       make("div", { class: "card figures" },
@@ -170,8 +171,9 @@ const STATES = {
 function drawDecisions() {
   const choices = policyChoices(state.records);
   const held = $("policy").value;
-  $("policy").replaceChildren(...choices.map((c, i) => make("option", { value: String(i) }, c.name)));
-  if (held && Number(held) < choices.length) $("policy").value = held;
+  $("policy").replaceChildren(...choices.map((c) => make("option", { value: c.key }, c.name)));
+  if (choices.some((c) => c.key === held)) $("policy").value = held;
+  else if (held) $("rule-policy").checked = false; // the one chosen is gone: never save another in its place
   $("policy").choices = choices;
   $("rule-policy").disabled = !choices.length;
   if (!choices.length) $("rule-policy").checked = false;
@@ -198,7 +200,7 @@ function drawReviews() {
     const where = names(p.impactedResourceIds.map(lastPart), 5);
     const id = `reason-${p.proposalId}`;
     const answer = review.approvals.at(-1);
-    const decide = (choice) => act(() => tool("review_decide", { proposalId: p.proposalId, decision: choice, comment: $(id).value.trim(), ...actor() }));
+    const decide = (choice) => act(() => tool("review_decide", { proposalId: p.proposalId, decision: choice, comment: $(id).value.trim(), seenEvidenceIds: p.evidenceIds, ...actor() }));
     return make("article", { class: "card pad stack" },
       make("div", {}, make("h2", {}, reviewTitle(p.title)), decision && make("p", { class: "soft" }, `From the decision “${decision.title}”`)),
       make("div", { class: "two" },
@@ -259,8 +261,15 @@ function act(work) {
     if (button) button.disabled = true;
     problem("");
     try {
-      await work();
-      await load();
+      let refused = null;
+      try {
+        await work();
+      } catch (error) {
+        if (!(error instanceof Refused)) throw error;
+        refused = error;
+      }
+      await load(); // after a refusal too: part of the work may have been done, or someone else changed something
+      if (refused) failed(refused);
     } catch (error) {
       failed(error);
     } finally {
@@ -291,8 +300,18 @@ async function readAzure() {
   $("read").textContent = "Reading…";
   $("last-read").textContent = "Reading Azure now. This can take a minute or two.";
   try {
-    for (const subscriptionId of page.subscriptions) await tool("collection_run_azure", { subscriptionId, ...actor() });
+    const wrong = [];
+    for (const subscription of page.subscriptions) {
+      try {
+        const lists = unanswered((await tool("collection_run_azure", { subscriptionId: subscription, ...actor() })).run);
+        if (lists.length) wrong.push({ subscription, lists });
+      } catch (error) {
+        if (!(error instanceof Refused)) throw error;
+        wrong.push({ subscription, words: error.message }); // the others can still be read
+      }
+    }
     for (const d of accepted()) await tool("drift_evaluate", { decisionId: d.decisionId });
+    if (wrong.length) throw new Refused(readingProblem(wrong, page.subscriptions.length));
   } finally {
     $("read").textContent = "Read Azure now";
     $("last-read").textContent = lastRead();
@@ -300,7 +319,7 @@ async function readAzure() {
 }
 
 async function save() {
-  const policy = $("rule-policy").checked ? $("policy").choices[Number($("policy").value)] : null;
+  const policy = $("rule-policy").checked ? $("policy").choices.find((c) => c.key === $("policy").value) : null;
   const wanted = { name: $("new-name").value.trim(), subscriptions: page.subscriptions, advisor: $("rule-advisor").checked, retirement: $("rule-retirement").checked, policy };
   if (!wanted.name) throw new Refused("Give the decision a name.");
   if (!wanted.advisor && !wanted.retirement && !policy) throw new Refused("Tick at least one rule.");

@@ -285,7 +285,7 @@ RELIABILITY = {"subscription": SUBSCRIPTION, "category": "HighAvailability", "im
 RETIREMENTS = {
     "subscription": SUBSCRIPTION,
     "sub-category": "ServiceUpgradeAndRetirement",
-    "retirement-date": "le:2027-03-01",
+    "retirement-date": f"le:{(NOW + timedelta(days=180)).date().isoformat()}",
 }
 NO_OPEN_FINDINGS = Expectation(property="openFindings", operator=Operator.EQ, value=0)
 NOTHING_EXPOSED = Expectation(property="exposedResources", operator=Operator.EQ, value=0)
@@ -332,7 +332,8 @@ def test_a_later_run_replaces_what_an_earlier_one_found():
 
 def test_a_later_run_of_another_day_replaces_the_retirements_too():
     exposed = collected(RETIREMENTS, "advisor_recommendation_list.retirement")
-    moved = collected({**RETIREMENTS, "retirement-date": "le:2027-03-02"}, None, run="run_2", hours=1)
+    tomorrow = f"le:{(NOW + timedelta(days=181)).date().isoformat()}"
+    moved = collected({**RETIREMENTS, "retirement-date": tomorrow}, None, run="run_2", hours=1)
     assert verdicts("retirement-exposure", NOTHING_EXPOSED, [exposed, moved]) == [Verdict.SUPPORTED]
 
 
@@ -346,3 +347,127 @@ def test_the_answer_to_another_question_is_not_a_clean_bill():
         Verdict.SUPPORTED
     ]
     assert verdicts("retirement-exposure", NOTHING_EXPOSED, [retirements, reliability]) == [Verdict.SUPPORTED]
+
+
+# --- what an answer can and cannot show ------------------------------------------------------------------------------
+
+OTHER = "00000000-0000-0000-0000-000000000004"
+
+
+def answer(tool: str, rows: list[dict], asked: dict, *, subscription: str = SUBSCRIPTION, hours: int = 0, cut=False):
+    key = "assignments" if tool == "policy_assignment_list" else "recommendations"
+    return ingest(
+        kind=EvidenceKind.AZURE_MCP_RESULT,
+        evidence_class=EvidenceClass.OBSERVED,
+        payload={key: rows, "areResultsTruncated": cut},
+        subject=Subject(scope=ScopeKind.SUBSCRIPTION, subscriptionId=subscription),
+        provenance=SourceProvenance(
+            sourceType=SourceType.AZURE_MCP,
+            tool=tool,
+            parametersRedacted={k: sha256_text(json.dumps(v)) for k, v in asked.items()},
+        ),
+        authenticated=True,
+        now=NOW + timedelta(hours=hours),
+        collection_run_id=f"run_{hours}",
+    )
+
+
+def recommendation(status: str | None = "New", **extended) -> dict:
+    path = RECORDINGS / "advisor_recommendation_list.json"
+    [row, *_] = json.loads(path.read_text(encoding="utf-8"))["structuredContent"]["recommendations"]
+    row["properties"].pop("recommendationStatus")
+    if status:
+        row["properties"]["recommendationStatus"] = status
+    row["properties"].setdefault("extendedProperties", {}).update(extended)
+    return row
+
+
+def judged(detector_id, expectation, evidence, parameters=None, subscriptions=(SUBSCRIPTION, OTHER), **scope):
+    record = decision(detector_id, expectation, parameters)
+    record = record.model_copy(update={"scope": DecisionScope(subscriptionIds=list(subscriptions), **scope)})
+    return evaluate_decision(record, evidence, now=NOW + timedelta(hours=2))
+
+
+def test_one_subscriptions_answer_does_not_speak_for_another():
+    here = answer("advisor_recommendation_list", [], RELIABILITY)
+    there = answer("advisor_recommendation_list", [], RELIABILITY, subscription=OTHER)
+    result = judged("advisor-findings", NO_OPEN_FINDINGS, [here])
+    assert [f.verdict for f in result.findings] == [Verdict.UNKNOWN] and result.summary.coverage == 0.0
+    assert [f.verdict for f in judged("advisor-findings", NO_OPEN_FINDINGS, [here, there]).findings] == [
+        Verdict.SUPPORTED
+    ]
+    # Something open in the one that answered is still said, and the other lowers coverage.
+    broken = answer("advisor_recommendation_list", [recommendation()], RELIABILITY)
+    result = judged("advisor-findings", NO_OPEN_FINDINGS, [broken])
+    assert [f.verdict for f in result.findings] == [Verdict.CONTRADICTED, Verdict.UNKNOWN]
+    assert result.summary.coverage == 0.5
+
+
+def test_a_policy_is_missing_only_where_the_list_was_read():
+    wanted = {"policyDefinitionId": INITIATIVE, "scope": f"/subscriptions/{OTHER}"}
+    assigned = Expectation(property="assigned", operator=Operator.EQ, value=True)
+    asked = {"subscription": SUBSCRIPTION}
+    here = answer("policy_assignment_list", [], asked)
+    there = answer("policy_assignment_list", [], {"subscription": OTHER}, subscription=OTHER)
+
+    def verdict(evidence, parameters=wanted, **scope):
+        [finding] = judged("policy-assignment-present", assigned, evidence, parameters, **scope).findings
+        return finding.verdict
+
+    assert verdict([here]) is Verdict.UNKNOWN
+    assert verdict([here, there]) is Verdict.CONTRADICTED
+    assert verdict([there]) is Verdict.CONTRADICTED  # only that subscription's list is needed
+    # Only the management group's assignments are left: the list was read, and the policy is not on it.
+    group = "/providers/microsoft.management/managementgroups/hcw-sample"
+    row = {"id": f"{group}/a", "name": "a", "policyDefinitionId": INITIATIVE, "scope": group}
+    inherited = answer("policy_assignment_list", [row], {"subscription": OTHER}, subscription=OTHER)
+    assert verdict([inherited]) is Verdict.CONTRADICTED
+    assert verdict([inherited], {**wanted, "scope": group}, subscriptions=(OTHER,)) is Verdict.SUPPORTED
+    direct = {**row, "id": f"/subscriptions/{OTHER}/a", "scope": f"/subscriptions/{OTHER}"}
+    narrowed = answer("policy_assignment_list", [direct], {"subscription": OTHER}, subscription=OTHER)
+    assert verdict([narrowed], resourceGroupNames=["rg-hcw-sample-prod"]) is Verdict.SUPPORTED
+
+
+def test_a_retirement_query_speaks_only_for_the_days_it_looked_ahead():
+    def asked(days: int) -> dict:
+        return {**RETIREMENTS, "retirement-date": f"le:{(NOW + timedelta(days=days)).date().isoformat()}"}
+
+    record = answer("advisor_recommendation_list", [], asked(180))
+    for within, verdict in ((30, Verdict.SUPPORTED), (180, Verdict.SUPPORTED), (181, Verdict.UNKNOWN)):
+        result = judged(
+            "retirement-exposure", NOTHING_EXPOSED, [record], {"withinDays": within}, subscriptions=(SUBSCRIPTION,)
+        )
+        assert [f.verdict for f in result.findings] == [verdict], within
+
+
+def test_an_answer_that_was_cut_short_shows_what_it_holds_and_no_more():
+    whole = answer("advisor_recommendation_list", [recommendation()], RELIABILITY)
+    cut = answer("advisor_recommendation_list", [], RELIABILITY, hours=1, cut=True)
+
+    def seen(*evidence):
+        findings = judged("advisor-findings", NO_OPEN_FINDINGS, list(evidence), subscriptions=(SUBSCRIPTION,)).findings
+        return [f.verdict for f in findings]
+
+    assert seen(cut) == [Verdict.UNKNOWN]
+    assert seen(whole, cut) == [Verdict.CONTRADICTED]  # the open one may be among what was left out
+    later = answer("advisor_recommendation_list", [], RELIABILITY, hours=2)
+    assert seen(whole, cut, later) == [Verdict.SUPPORTED]
+    holds_one = answer("advisor_recommendation_list", [recommendation()], RELIABILITY, cut=True)
+    assert seen(holds_one) == [Verdict.CONTRADICTED, Verdict.UNKNOWN]
+
+
+@pytest.mark.parametrize(
+    ("status", "verdict"),
+    [(None, Verdict.UNKNOWN), ("Rejected", Verdict.UNKNOWN), ("Completed", Verdict.SUPPORTED)],
+)
+def test_a_status_that_is_not_known_is_not_nothing_open(status, verdict):
+    record = answer("advisor_recommendation_list", [recommendation(status)], RELIABILITY)
+    [finding] = judged("advisor-findings", NO_OPEN_FINDINGS, [record], subscriptions=(SUBSCRIPTION,)).findings
+    assert finding.verdict is verdict
+
+
+def test_a_recommendation_two_queries_return_counts_once():
+    row = recommendation(recommendationSubCategory="ServiceUpgradeAndRetirement", retirementDate="2027-01-31")
+    both = [answer("advisor_recommendation_list", [row], asked) for asked in (RELIABILITY, RETIREMENTS)]
+    result = judged("advisor-findings", NO_OPEN_FINDINGS, both, subscriptions=(SUBSCRIPTION,))
+    assert [f.verdict for f in result.findings] == [Verdict.CONTRADICTED]

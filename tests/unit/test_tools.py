@@ -240,6 +240,8 @@ def test_drift_list_contradictions_and_reviews(run):
         assert (await call("drift_list", decisionId=decision_id))["total"] == 156
         latest = await call("drift_list", decisionId=decision_id, latestOnly=True, limit=1)
         assert latest["total"] == 78 and latest["summary"] == evaluated["summary"]  # one evaluation, never the history
+        assert latest["findings"][0]["verdict"] == "contradicted"  # what is wrong comes before the rest
+        assert sum(c["contradicted"] for c in latest["byClaim"].values()) == 7  # counted beyond the one listed
         reviews = await call("review_list", decisionId=decision_id)
         assert reviews["total"] == 5  # one open proposal per contradicted claim, however often it is evaluated
         assert (await call("review_list", status="approved"))["total"] == 0
@@ -258,9 +260,12 @@ def test_review_decide_records_a_hashed_approval_once(run):
         proposal_id = (await call("review_list"))["proposals"][0]["proposalId"]
         blank = await call("review_decide", proposalId=proposal_id, decision="approve", actorId="")
         assert "actorId is required" in blank["error"]
-        rejected = await call(
-            "review_decide", proposalId=proposal_id, decision="reject", actorId=ACTOR, actorRole="lead"
-        )
+        shown = (await call("review_get", proposalId=proposal_id))["proposal"]["evidenceIds"]
+        answer = {"proposalId": proposal_id, "decision": "reject", "actorId": ACTOR, "actorRole": "lead"}
+        changed = await call("review_decide", **answer, seenEvidenceIds=[*shown, "ev_older"])
+        assert "conflict" in changed["error"]  # nobody answers for evidence they were not shown
+        assert (await call("review_get", proposalId=proposal_id))["proposal"]["status"] == "open"
+        rejected = await call("review_decide", **answer, seenEvidenceIds=shown)
         assert rejected["status"] == "rejected"
         approval = rejected["approval"]
         assert approval["decision"] == "reject" and approval["actorRole"] == "lead"

@@ -74,8 +74,8 @@ function reading(kind, row) {
     if (kind === "retirement") {
       return { text: row.problem || "A service is being retired", note: row.retirementDate ? `Retires on ${row.retirementDate.slice(0, 10)}` : "No date given", where };
     }
-    const open = !row.status || row.status === "New";
-    return { text: row.problem || "A recommendation", note: `${row.impact || "Unknown"} impact, ${open ? "open" : String(row.status).toLowerCase()}`, where, bad: open && row.impact === "High" };
+    const open = row.status === "New";
+    return { text: row.problem || "A recommendation", note: `${row.impact || "Unknown"} impact, ${open ? "open" : String(row.status || "status not given").toLowerCase()}`, where, bad: open && row.impact === "High" };
   }
   const name = row.displayName || row.name || lastPart(row.id) || "(no name)";
   if (kind === "policy") {
@@ -116,8 +116,9 @@ export function policyChoices(records) {
   for (const record of records) {
     if (kindOf(record) !== "policy") continue;
     for (const row of record.payload?.rows || []) {
+      const key = `${row.policyDefinitionId} ${row.scope}`;
       if (!row.policyDefinitionId || !/^\/subscriptions\/[^/]+$/i.test(row.scope || "")) continue;
-      choices.set(`${row.policyDefinitionId} ${row.scope}`, { name: row.displayName || row.name, definition: row.policyDefinitionId, scope: row.scope });
+      choices.set(key, { key, name: row.displayName || row.name, definition: row.policyDefinitionId, scope: row.scope });
     }
   }
   return [...choices.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)));
@@ -130,36 +131,61 @@ const VERDICTS = {
   "not-applicable": { word: "Nothing to check", tone: "soft" },
 };
 
-function why(claim, verdict, findings) {
+function why(claim, verdict, findings, counts) {
   const hit = findings.filter((f) => f.verdict === verdict);
   const where = names(hit.map((f) => lastPart(f.resourceId)));
-  if (verdict === "unknown") return "What it needs was not read. Read Azure to check it.";
+  if (verdict === "unknown") return "Some or all of what it needs was not read. Read Azure to check it.";
   if (claim.detectorId === "advisor-findings") {
-    if (verdict === "contradicted") return `Azure Advisor has ${hit.length} open${where ? `, on ${where}` : ""}.`;
+    if (verdict === "contradicted") return `Azure Advisor has ${counts.contradicted} open${where ? `, on ${where}` : ""}.`;
     const risk = hit.filter((f) => f.observed.acceptedRisk).length;
     return risk ? `None is open. ${risk} dismissed or postponed in Azure Advisor.` : "Azure Advisor has none open.";
   }
   if (claim.detectorId === "retirement-exposure") {
     if (verdict === "supported") return "Azure lists none.";
     const dates = hit.map((f) => f.observed.retirementDate).filter(Boolean).sort();
-    return `${hit.length} found${where ? `, on ${where}` : ""}${dates.length ? `. The first retires on ${dates[0].slice(0, 10)}` : ""}.`;
+    return `${counts.contradicted} found${where ? `, on ${where}` : ""}${dates.length ? `. The first retires on ${dates[0].slice(0, 10)}` : ""}.`;
   }
   if (claim.detectorId === "policy-assignment-present") {
     return verdict === "supported" ? "It is assigned." : "It is not assigned to the subscription.";
   }
-  if (verdict === "contradicted") return `${hit.length} of ${findings.length} do not match${where ? `: ${where}` : ""}.`;
-  return verdict === "supported" ? `${hit.length} checked, all match.` : "Nothing in scope.";
+  if (verdict === "contradicted") return `${counts.contradicted} of ${counts.contradicted + counts.supported + counts.unknown} do not match${where ? `: ${where}` : ""}.`;
+  return verdict === "supported" ? `${counts.supported} checked, all match.` : "Nothing in scope.";
 }
 
-// One line for each rule of a decision, from the findings of its last evaluation. The worst answer speaks for the rule.
-export function rulesOf(decision, findings) {
+const NONE = { contradicted: 0, unknown: 0, supported: 0, notApplicable: 0 };
+const WORST_FIRST = [["contradicted", "contradicted"], ["unknown", "unknown"], ["supported", "supported"], ["not-applicable", "notApplicable"]];
+
+// Has any reading the rule was judged on become older than the rule allows? `readAt`: evidence id to when it was read.
+function tooOld(decision, claimId, findings, readAt, now) {
+  const hours = decision.evidenceRequirements?.find((r) => r.claimId === claimId)?.maxAgeHours ?? 24;
+  return findings.some((f) => f.evidenceIds.some((id) => now - Date.parse(readAt.get(id)) > hours * 3600000));
+}
+
+// One line for each rule of a decision, from its last evaluation (drift_list's answer). The worst answer speaks for the
+// rule, by the counts: the findings themselves can be more than one answer carries.
+export function rulesOf(decision, drift, readAt = new Map(), now = Date.now()) {
   return decision.claims.map((claim) => {
-    const mine = findings.filter((f) => f.claimId === claim.claimId);
-    const has = (verdict) => mine.some((f) => f.verdict === verdict);
-    const verdict = ["contradicted", "unknown", "supported", "not-applicable"].find(has) || "unknown";
-    return { claimId: claim.claimId, text: claim.statement, verdict, ...VERDICTS[verdict], why: why(claim, verdict, mine) };
+    const mine = drift.findings.filter((f) => f.claimId === claim.claimId);
+    const counts = { ...NONE, ...drift.byClaim?.[claim.claimId] };
+    const old = tooOld(decision, claim.claimId, mine, readAt, now);
+    const verdict = old ? "unknown" : WORST_FIRST.find(([, key]) => counts[key])?.[0] || "unknown";
+    const reason = old ? "The last reading is too old to rely on. Read Azure to check it again." : why(claim, verdict, mine, counts) + (verdict === "contradicted" && counts.unknown ? " Part of it could not be checked." : "");
+    return { claimId: claim.claimId, text: claim.statement, verdict, old, ...VERDICTS[verdict], why: reason };
   });
 }
+
+// What a reading could not get, in words. `failed`: {subscription, tools or words} for each subscription that had any.
+export function readingProblem(failed, all) {
+  if (!failed.length) return "";
+  const parts = failed.map(({ subscription, lists, words }) => {
+    const what = words || `Azure did not answer: ${names(lists, 5)}.`;
+    return all > 1 ? `Subscription ${subscription}: ${what}` : what;
+  });
+  return `${parts.join(" ")} Anything that depends on it still shows an older reading, or is not known.`;
+}
+
+const ASKED = { subscription_list: "the subscription list", group_list: "the resource group list", advisor_recommendation_list: "a list from Azure Advisor", policy_assignment_list: "the policy list" };
+export const unanswered = (run) => run.sources.filter((s) => s.status !== "ok").map((s) => ASKED[s.tool] || s.tool);
 
 const count = (n, one, many) => `${["No", "One", "Two", "Three", "Four", "Five"][n] || n} ${n === 1 ? one : many}`;
 
