@@ -60,19 +60,23 @@ resource "azuread_app_role_assignment" "sign_in_user" {
   resource_object_id  = azuread_service_principal.sign_in[0].object_id
 }
 
-# What people sign in WITH once the appliance is open (ADR 0009): the program scripts/cloud_crawler.py. A public client:
-# it runs on a person's own computer, so it has no password or certificate, and the browser hands the answer back to
-# that computer only (http://localhost). It is an application of its own so that no other program, the Azure CLI
+# What people sign in WITH once the appliance is open (ADR 0009, 0010): the web page and the program
+# scripts/cloud_crawler.py. A public client: both run on a person's own computer, so it has no password or certificate.
+# The answer goes back to the page's own address, or to that computer (http://localhost), and nowhere else. It is an application of its own so that no other program, the Azure CLI
 # included, has to be allowed to ask without a consent screen.
 resource "azuread_application" "client" {
   count                   = local.create_sign_in && local.appliance_external ? 1 : 0
   display_name            = "HCW Cloud Crawler client (${var.environment})"
-  description             = "The command people use to sign in to the Cloud Crawler appliance. Holds no password and no certificate. Managed by Terraform."
+  description             = "The web page and the command people use to sign in to the Cloud Crawler appliance. Holds no password and no certificate. Managed by Terraform."
   sign_in_audience        = "AzureADMyOrg"
   prevent_duplicate_names = true
 
   public_client {
     redirect_uris = ["http://localhost"]
+  }
+
+  single_page_application {
+    redirect_uris = ["https://${local.appliance_fqdn}/"]
   }
 
   required_resource_access {

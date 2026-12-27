@@ -79,7 +79,7 @@ locals {
 
   # The settings of the hosted connection (ADR 0008, decision 3.2), exactly the names config.py reads. None is a
   # secret. The appliance is given no AZURE_* variable at all (decision 2.5).
-  appliance_env = {
+  appliance_env = merge({
     PORT                        = "8080"
     CC_AUTH_MODE                = "entra"
     CC_ENTRA_TENANT_ID          = var.tenant_id
@@ -90,7 +90,13 @@ locals {
     CC_AZMCP_AUTH               = "managed-identity"
     CC_AZMCP_AUDIENCE           = local.azure_mcp_audience
     CC_AZMCP_IDENTITY_CLIENT_ID = azurerm_user_assigned_identity.appliance.client_id
-  }
+    },
+    # The web page (ADR 0010) exists only while the appliance is open: nobody could reach it otherwise.
+    local.appliance_external && local.create_sign_in ? {
+      CC_WEB_CLIENT_ID        = azuread_application.client[0].client_id
+      CC_WEB_SUBSCRIPTION_IDS = join(" ", sort(distinct([for s in local.reader_scopes : split("/", s)[2]])))
+    } : {},
+  )
 
   # What the Azure MCP container is told. Identifiers and switches only.
   azure_mcp_env = merge(

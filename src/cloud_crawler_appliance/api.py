@@ -1,6 +1,7 @@
 """The application factory: a flat /api/health, the MCP endpoint at /mcp (streamable HTTP, stateless), the error
 envelope for every other /api path, and no-store on everything under /api. With `CC_AUTH_MODE=entra` every route
-except /api/health needs a valid Microsoft Entra access token (ADR 0004)."""
+except /api/health needs a valid Microsoft Entra access token (ADR 0004); so do the data and the tools behind the web
+page, whose own files are open (ADR 0010)."""
 
 from __future__ import annotations
 
@@ -28,6 +29,7 @@ from cloud_crawler_appliance.mcp_host import (
 from cloud_crawler_appliance.mcp_server import AuthPolicy, build_mcp_server
 from cloud_crawler_appliance.security import logging as logs
 from cloud_crawler_appliance.security.entra import EntraAuthMiddleware, JwksFetcher, TokenVerifier
+from cloud_crawler_appliance.web import PUBLIC_PATHS, add_web_page, web_origins
 
 MCP_PATH = "/mcp"
 MCP_PROTOCOL_VERSION = "2026-07-28"
@@ -77,7 +79,11 @@ def create_app(
         auth=AuthPolicy(required=entra, human_scope=settings.entra_human_scope),
     )
     transport_security = (
-        TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=list(settings.allowed_hosts))
+        TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=list(settings.allowed_hosts),
+            allowed_origins=web_origins(settings),
+        )
         if settings.allowed_hosts
         else None  # the SDK's default: loopback hosts only
     )
@@ -102,7 +108,9 @@ def create_app(
     app.state.ledger = ledger
     if verifier is not None:
         # Added before the headers middleware below, so that one stays outermost and its headers reach a 401 too.
-        app.add_middleware(EntraAuthMiddleware, verifier=verifier)
+        app.add_middleware(
+            EntraAuthMiddleware, verifier=verifier, public_paths=PUBLIC_PATHS if settings.web_page else ()
+        )
 
     @app.get("/api/health")
     def health() -> dict:
@@ -130,6 +138,9 @@ def create_app(
             },
             "production": False,
         }
+
+    if settings.web_page:
+        add_web_page(app, settings, can_read=host is not None)
 
     @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"])
     def api_catch_all(rest: str) -> JSONResponse:

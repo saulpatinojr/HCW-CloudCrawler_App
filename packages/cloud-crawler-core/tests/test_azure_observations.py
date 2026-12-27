@@ -8,6 +8,7 @@ from datetime import timedelta
 import pytest
 from cloud_crawler_core.detectors import DETECTORS, EvidenceDetector
 from cloud_crawler_core.drift import evaluate_decision
+from cloud_crawler_core.hashing import sha256_text
 from cloud_crawler_core.ingest import ingest
 from cloud_crawler_core.models import (
     DecisionScope,
@@ -276,3 +277,72 @@ def test_policy_assignment_present(policy):
 def test_authoring_errors(detector_id, expectation, parameters, message, advisor, policy):
     with pytest.raises(ValueError, match=message):
         evaluate_decision(decision(detector_id, expectation, parameters), advisor + policy, now=NOW)
+
+
+# --- which records speak: the newest run's answer, and only for the question it was asked ----------------------------
+
+RELIABILITY = {"subscription": SUBSCRIPTION, "category": "HighAvailability", "impact": "High", "status": "New"}
+RETIREMENTS = {
+    "subscription": SUBSCRIPTION,
+    "sub-category": "ServiceUpgradeAndRetirement",
+    "retirement-date": "le:2027-03-01",
+}
+NO_OPEN_FINDINGS = Expectation(property="openFindings", operator=Operator.EQ, value=0)
+NOTHING_EXPOSED = Expectation(property="exposedResources", operator=Operator.EQ, value=0)
+
+
+def collected(asked: dict, name: str | None, *, run: str = "run_1", hours: int = 0) -> Evidence:
+    """One answer of a collection run: a recording's rows, or none (`name` None)."""
+    payload = {"recommendations": []}
+    if name:
+        payload = json.loads((RECORDINGS / f"{name}.json").read_text(encoding="utf-8"))["structuredContent"]
+    return ingest(
+        kind=EvidenceKind.AZURE_MCP_RESULT,
+        evidence_class=EvidenceClass.OBSERVED,
+        payload=payload,
+        subject=Subject(scope=ScopeKind.SUBSCRIPTION, subscriptionId=SUBSCRIPTION),
+        provenance=SourceProvenance(
+            sourceType=SourceType.AZURE_MCP,
+            tool="advisor_recommendation_list",
+            parametersRedacted={k: sha256_text(json.dumps(v)) for k, v in asked.items()},
+        ),
+        authenticated=True,
+        now=NOW + timedelta(hours=hours),
+        collection_run_id=run,
+    )
+
+
+def verdicts(detector_id: str, expectation: Expectation, evidence: list[Evidence], parameters: dict | None = None):
+    result = evaluate_decision(decision(detector_id, expectation, parameters), evidence, now=NOW + timedelta(hours=2))
+    return [f.verdict for f in result.findings]
+
+
+def test_a_later_run_replaces_what_an_earlier_one_found():
+    broken = collected(RELIABILITY, "advisor_recommendation_list")
+    fixed = collected(RELIABILITY, None, run="run_2", hours=1)
+    assert Verdict.CONTRADICTED in verdicts("advisor-findings", NO_OPEN_FINDINGS, [broken])
+    for order in ([broken, fixed], [fixed, broken]):
+        assert verdicts("advisor-findings", NO_OPEN_FINDINGS, order) == [Verdict.SUPPORTED]
+    # and reading the same thing twice does not count it twice
+    again = collected(RELIABILITY, "advisor_recommendation_list", run="run_2", hours=1)
+    assert verdicts("advisor-findings", NO_OPEN_FINDINGS, [broken, again]) == verdicts(
+        "advisor-findings", NO_OPEN_FINDINGS, [broken]
+    )
+
+
+def test_a_later_run_of_another_day_replaces_the_retirements_too():
+    exposed = collected(RETIREMENTS, "advisor_recommendation_list.retirement")
+    moved = collected({**RETIREMENTS, "retirement-date": "le:2027-03-02"}, None, run="run_2", hours=1)
+    assert verdicts("retirement-exposure", NOTHING_EXPOSED, [exposed, moved]) == [Verdict.SUPPORTED]
+
+
+def test_the_answer_to_another_question_is_not_a_clean_bill():
+    retirements, reliability = collected(RETIREMENTS, None), collected(RELIABILITY, None)
+    assert verdicts("advisor-findings", NO_OPEN_FINDINGS, [retirements]) == [Verdict.UNKNOWN]
+    assert verdicts("retirement-exposure", NOTHING_EXPOSED, [reliability]) == [Verdict.UNKNOWN]
+    assert verdicts("advisor-findings", NO_OPEN_FINDINGS, [reliability], {"category": "Cost"}) == [Verdict.UNKNOWN]
+    assert verdicts("advisor-findings", NO_OPEN_FINDINGS, [retirements, reliability]) == [Verdict.SUPPORTED]
+    assert verdicts("advisor-findings", NO_OPEN_FINDINGS, [reliability], {"category": "highavailability"}) == [
+        Verdict.SUPPORTED
+    ]
+    assert verdicts("retirement-exposure", NOTHING_EXPOSED, [retirements, reliability]) == [Verdict.SUPPORTED]

@@ -24,7 +24,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -298,15 +298,22 @@ def _refusal(failure: AuthFailure) -> JSONResponse:
 
 
 class EntraAuthMiddleware:
-    """Pure ASGI (it must not buffer the MCP stream). Everything except `GET /api/health` needs a valid token."""
+    """Pure ASGI (it must not buffer the MCP stream). Everything needs a valid token except `/api/health` and reading
+    the `public_paths`: the files of the web page, which hold no data (ADR 0010)."""
 
-    def __init__(self, app: ASGIApp, verifier: TokenVerifier) -> None:
+    def __init__(self, app: ASGIApp, verifier: TokenVerifier, public_paths: Collection[str] = ()) -> None:
         self.app = app
         self.verifier = verifier
+        self.public_paths = frozenset(public_paths)
+
+    def _open(self, scope: Scope) -> bool:
+        if scope["path"] == HEALTH_PATH:
+            return True
+        return scope["path"] in self.public_paths and scope["method"] in ("GET", "HEAD")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope["type"]
-        if kind == "lifespan" or (kind == "http" and scope["path"] == HEALTH_PATH):
+        if kind == "lifespan" or (kind == "http" and self._open(scope)):
             await self.app(scope, receive, send)
             return
         if kind != "http":  # no websocket route exists; refuse rather than guess

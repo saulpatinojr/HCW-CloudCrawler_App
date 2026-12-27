@@ -332,15 +332,23 @@ run "open_to_the_listed_addresses_only" {
   }
   assert {
     condition     = length(azuread_application.client) == 1 && length(azuread_application_pre_authorized.client) == 1 && azuread_application.client[0].public_client[0].redirect_uris == toset(["http://localhost"])
-    error_message = "one public client, which answers to this computer only"
+    error_message = "one public client, whose program answers to this computer only"
+  }
+  assert {
+    condition     = azuread_application.client[0].single_page_application[0].redirect_uris == toset(["https://ca-cc-appliance-prod-smp-01.hcw-sample-env.example.test/"]) && output.web_page == "https://ca-cc-appliance-prod-smp-01.hcw-sample-env.example.test/"
+    error_message = "the web page signs in on the appliance's own address only"
+  }
+  assert {
+    condition     = output.appliance_settings.CC_WEB_CLIENT_ID == azuread_application.client[0].client_id && output.appliance_settings.CC_WEB_SUBSCRIPTION_IDS == "00000000-0000-0000-0000-000000000001"
+    error_message = "the page signs in with that client and reads the subscriptions the identity may read"
   }
 }
 
 run "closed_by_default_and_without_a_client" {
   command = plan
   assert {
-    condition     = length(azurerm_container_app.appliance.ingress[0].ip_security_restriction) == 0 && length(azuread_application.client) == 0
-    error_message = "no address listed: internal, no rule, no client registration"
+    condition     = length(azurerm_container_app.appliance.ingress[0].ip_security_restriction) == 0 && length(azuread_application.client) == 0 && output.web_page == null && !contains(keys(output.appliance_settings), "CC_WEB_CLIENT_ID")
+    error_message = "no address listed: internal, no rule, no client registration, no web page"
   }
 }
 

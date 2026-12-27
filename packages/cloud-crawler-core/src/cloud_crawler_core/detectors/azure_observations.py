@@ -5,6 +5,10 @@ matching observation, or one finding saying nothing matched. The verdict rule of
 evidence does not carry is never a contradiction, and no usable evidence at all is `unknown` (the drift engine says
 so before any detector runs).
 
+Two rules decide which records speak. Of the records collection runs made, only the newest answer to each question
+counts: a recommendation fixed since the last run must not stay open until the older record expires. And a record can
+show that something is absent only if its query asked for it: the retirement list says nothing about reliability.
+
 Expectations are fixed by detector, as the table states them, and anything else is an authoring error:
 - `advisor-findings`: `openFindings eq 0`. Parameters `category` (default HighAvailability) and `impact` (default
   High) select the rows. A `New` row in scope is contradicted; a `Dismissed` or `Postponed` row is supported and
@@ -18,10 +22,13 @@ Expectations are fixed by detector, as the table states them, and anything else 
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from cloud_crawler_core.detectors.base import EvidenceDetector, scope_matches
+from cloud_crawler_core.hashing import sha256_text
 from cloud_crawler_core.ingest import observations_of
 from cloud_crawler_core.models import Claim, DecisionScope, DriftFinding, Evidence, Operator, Verdict
 
@@ -30,6 +37,50 @@ POLICY_LIST = "policy_assignment_list"
 RETIREMENT_SUBCATEGORY = "serviceupgradeandretirement"
 OPEN_STATUS = "new"
 ACCEPTED_RISK_STATUSES = ("dismissed", "postponed")
+RETIREMENT_DATE = "retirement-date"
+# How Advisor spells its values. A record keeps only the hash of what was asked, so a claim's own spelling is brought to
+# these before the two are compared.
+_SPELLINGS = {
+    s.lower(): s
+    for s in ("HighAvailability", "Security", "Performance", "Cost", "OperationalExcellence", "High", "Medium", "Low")
+}
+
+
+def _asked(value: str) -> str:
+    """The hash provenance keeps of a query value."""
+    return sha256_text(json.dumps(_SPELLINGS.get(value.lower(), value)))
+
+
+def _question(record: Evidence) -> tuple:
+    """What a collection run asked. The retirement horizon moves with the day, so its value is not part of it."""
+    asked = record.provenance.parametersRedacted
+    return (
+        record.provenance.tool,
+        record.subject.scope,
+        record.subject.subscriptionId,
+        tuple(sorted((k, "" if k == RETIREMENT_DATE else v) for k, v in asked.items())),
+    )
+
+
+def _current(evidence: list[Evidence]) -> list[Evidence]:
+    """Without the collection-run records a later run answered again. Records handed in by hand are all kept."""
+    newest: dict[tuple, Evidence] = {}
+    for record in evidence:
+        if record.collectionRunId is None:
+            continue
+        held = newest.get(_question(record))
+        if held is None or record.retrievedAt >= held.retrievedAt:
+            newest[_question(record)] = record
+    return [r for r in evidence if r.collectionRunId is None or newest[_question(r)] is r]
+
+
+def _covers(record: Evidence, allowed: dict[str, str | None]) -> bool:
+    """Did the query leave room for the rows a claim asks about? `allowed` names the filters that do, each with the only
+    value it may have (None: any). A record that kept no parameters is taken as unfiltered."""
+    return all(
+        name == "subscription" or (name in allowed and allowed[name] in (None, value))
+        for name, value in record.provenance.parametersRedacted.items()
+    )
 
 
 def _require(claim: Claim, prop: str, value: Any) -> None:
@@ -42,19 +93,19 @@ def _require(claim: Claim, prop: str, value: Any) -> None:
 
 
 def _rows(
-    evidence: list[Evidence], tool: str, scope: DecisionScope
+    evidence: list[Evidence], tool: str, scope: DecisionScope, covers: Callable[[Evidence], bool] = lambda _: True
 ) -> tuple[list[tuple[dict[str, Any], str]], list[str]]:
     """The in-scope rows of every usable record of `tool`, each with the id of the record it came from, and the ids
-    of every record that spoke for the scope (one that carried in-scope rows, or an empty result). A record whose
-    rows all lie outside the scope says nothing about it."""
+    of every record that spoke for the scope (one that carried in-scope rows, or an empty result) and for the question
+    (`covers`). A record whose rows all lie outside the scope says nothing about it."""
     rows: list[tuple[dict[str, Any], str]] = []
     evidence_ids: list[str] = []
-    for record in evidence:
+    for record in _current(evidence):
         parsed = observations_of(record)
         if parsed is None or parsed[0] != tool:
             continue
         kept = [r for r in parsed[1] if scope_matches(scope, r.get("subscriptionId"), r.get("resourceGroup"))]
-        if kept or parsed[1] == []:
+        if (kept or parsed[1] == []) and covers(record):
             evidence_ids.append(record.evidenceId)
         rows.extend((r, record.evidenceId) for r in kept)
     return rows, evidence_ids
@@ -88,19 +139,8 @@ class AdvisorFindings(EvidenceDetector):
         _require(claim, "openFindings", 0)
         category = str(claim.parameters.get("category", "HighAvailability")).lower()
         impact = str(claim.parameters.get("impact", "High")).lower()
-        rows, evidence_ids = _rows(evidence, ADVISOR_LIST, scope)
-        if not evidence_ids:
-            return [
-                self.finding(
-                    claim,
-                    Verdict.UNKNOWN,
-                    resource_id=None,
-                    observed={},
-                    evidence_ids=[],
-                    now=now,
-                    unknown_reason="no usable advisor_recommendation_list result in scope",
-                )
-            ]
+        allowed = {"category": _asked(category), "impact": _asked(impact), "status": _asked("New")}
+        rows, evidence_ids = _rows(evidence, ADVISOR_LIST, scope, lambda record: _covers(record, allowed))
         findings: list[DriftFinding] = []
         for row, evidence_id in rows:
             if (row.get("category") or "").lower() != category or (row.get("impact") or "").lower() != impact:
@@ -130,6 +170,19 @@ class AdvisorFindings(EvidenceDetector):
                     observed=observed,
                     evidence_ids=[evidence_id],
                     now=now,
+                )
+            )
+        if not evidence_ids and not any(f.verdict is Verdict.CONTRADICTED for f in findings):
+            # Nothing broken was seen, and nothing asked the question: that is not the same as "none".
+            findings.append(
+                self.finding(
+                    claim,
+                    Verdict.UNKNOWN,
+                    resource_id=None,
+                    observed={},
+                    evidence_ids=[],
+                    now=now,
+                    unknown_reason="no usable advisor_recommendation_list result in scope",
                 )
             )
         if not findings:
@@ -175,19 +228,8 @@ class RetirementExposure(EvidenceDetector):
         _require(claim, "exposedResources", 0)
         within = int(claim.parameters.get("withinDays", 180))
         horizon = (now.astimezone(UTC) + timedelta(days=within)).date()
-        rows, evidence_ids = _rows(evidence, ADVISOR_LIST, scope)
-        if not evidence_ids:
-            return [
-                self.finding(
-                    claim,
-                    Verdict.UNKNOWN,
-                    resource_id=None,
-                    observed={},
-                    evidence_ids=[],
-                    now=now,
-                    unknown_reason="no usable advisor_recommendation_list result in scope",
-                )
-            ]
+        allowed = {"sub-category": _asked("ServiceUpgradeAndRetirement"), RETIREMENT_DATE: None}
+        rows, evidence_ids = _rows(evidence, ADVISOR_LIST, scope, lambda record: _covers(record, allowed))
         findings: list[DriftFinding] = []
         for row, evidence_id in rows:
             if (row.get("subCategory") or "").lower() != RETIREMENT_SUBCATEGORY or not _types_match(claim, row):
@@ -224,6 +266,19 @@ class RetirementExposure(EvidenceDetector):
                         now=now,
                     )
                 )
+        if not evidence_ids and not any(f.verdict is Verdict.CONTRADICTED for f in findings):
+            # Nothing broken was seen, and nothing asked the question: that is not the same as "none".
+            findings.append(
+                self.finding(
+                    claim,
+                    Verdict.UNKNOWN,
+                    resource_id=None,
+                    observed={},
+                    evidence_ids=[],
+                    now=now,
+                    unknown_reason="no usable advisor_recommendation_list result in scope",
+                )
+            )
         if not findings:
             findings.append(
                 self.finding(

@@ -30,7 +30,7 @@ from typing import Any, Literal
 import mcp_types as types
 from cloud_crawler_core import __version__ as engine_version
 from cloud_crawler_core.detectors import get_detector
-from cloud_crawler_core.drift import evaluate_decision
+from cloud_crawler_core.drift import evaluate_decision, summarise
 from cloud_crawler_core.hashing import sha256_of, sha256_text
 from cloud_crawler_core.ids import new_id
 from cloud_crawler_core.ingest import ingest
@@ -47,6 +47,7 @@ from cloud_crawler_core.models import (
     DecisionStatus,
     DriftFinding,
     DriftResult,
+    DriftSummary,
     Evidence,
     EvidenceClass,
     EvidenceKind,
@@ -202,6 +203,8 @@ class DriftEvaluation(BaseModel):
 class FindingList(BaseModel):
     findings: list[DriftFinding]
     total: int
+    evaluatedAt: datetime | None = Field(default=None, description="When the decision was last evaluated")
+    summary: DriftSummary | None = Field(default=None, description="Score and coverage of that last evaluation")
 
 
 class ContradictionList(BaseModel):
@@ -638,16 +641,27 @@ def build_mcp_server(
         "drift_list",
         "List drift findings",
         "List the findings recorded for one decision, optionally by verdict (supported, contradicted, unknown, "
-        "not-applicable), newest evaluation first.",
+        "not-applicable), newest evaluation first. latestOnly keeps the last evaluation's findings; summary is always "
+        "that evaluation's score and coverage.",
         caller="model",
         read_only=True,
         idempotent=True,
     )
-    def drift_list(decisionId: str, verdict: Verdict | None = None, limit: int = 50) -> FindingList:
-        decision_or_error(decisionId)
-        findings = [f for f in ledger.findings_for(decisionId) if verdict is None or f.verdict is verdict]
+    def drift_list(
+        decisionId: str, verdict: Verdict | None = None, limit: int = 50, latestOnly: bool = False
+    ) -> FindingList:
+        decision = decision_or_error(decisionId)
+        recorded = ledger.findings_for(decisionId)
+        evaluated_at = max((f.evaluatedAt for f in recorded), default=None)
+        latest = [f for f in recorded if f.evaluatedAt == evaluated_at]
+        findings = [f for f in (latest if latestOnly else recorded) if verdict is None or f.verdict is verdict]
         findings.sort(key=lambda f: f.evaluatedAt, reverse=True)
-        return FindingList(findings=_page(findings, limit), total=len(findings))
+        return FindingList(
+            findings=_page(findings, limit),
+            total=len(findings),
+            evaluatedAt=evaluated_at,
+            summary=summarise(decision, latest) if latest else None,
+        )
 
     @tool(
         "contradiction_list",
