@@ -123,7 +123,7 @@ def show(values: dict, bearer: str, run: dict) -> None:
     for source in run["sources"]:
         heading = HEADINGS.get(source["tool"], source["tool"])
         if source["tool"] == "advisor_recommendation_list" and source["tool"] in seen:
-            heading = "Services retiring within 180 days"  # the sequence asks Advisor twice; this is the second question
+            heading = "Services retiring within 180 days"  # Advisor is asked twice
         seen.add(source["tool"])
         print(f"\n{heading}: {source['itemCount']} ({source['status']})")
         for evidence_id in source["evidenceIds"]:
