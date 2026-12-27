@@ -118,6 +118,7 @@ def call(values: dict, bearer: str, tool: str, arguments: dict) -> dict:
 HEADINGS = {
     "subscription_list": "Subscriptions it can see",
     "group_list": "Resource groups",
+    "group_resource_list": "Resources in those groups",
     "advisor_recommendation_list": "Azure Advisor recommendations",
     "policy_assignment_list": "Policies that apply",
 }
@@ -132,19 +133,26 @@ def line(row: dict) -> str:
     return f"{name}  {row['location']}" if row.get("location") else name
 
 
-def show(values: dict, bearer: str, run: dict) -> None:
-    seen: set[str] = set()
+def show(values: dict, bearer: str, run: dict, kept: str) -> None:
+    """One list per heading: Advisor is asked once for each of its categories, and once more for what is retiring."""
+    lists: dict[str, tuple[list[str], list[str]]] = {}
     for source in run["sources"]:
-        heading = HEADINGS.get(source["tool"], source["tool"])
-        if source["tool"] == "advisor_recommendation_list" and source["tool"] in seen:
-            heading = "Services retiring within 180 days"  # Advisor is asked twice
-        seen.add(source["tool"])
-        print(f"\n{heading}: {source['itemCount']} ({source['status']})")
+        heading, rows = HEADINGS.get(source["tool"], source["tool"]), []
         for evidence_id in source["evidenceIds"]:
             evidence = call(values, bearer, "evidence_get", {"evidenceId": evidence_id})["evidence"]
-            for row in evidence["payload"].get("rows", []):
-                print(f"  - {line(row)}")
-    print(f"\n{run['summary']['rows']} readings, {run['summary']['errors']} errors. Kept until the app restarts.")
+            if "sub-category" in (evidence.get("provenance") or {}).get("parametersRedacted", {}):
+                heading = "Services that will be retired"
+            rows += [line(row) for row in evidence["payload"].get("rows", [])]
+        lines, statuses = lists.setdefault(heading, ([], []))
+        lines += rows
+        if source["status"] not in statuses:
+            statuses.append(source["status"])
+    for heading, (lines, statuses) in lists.items():
+        print(f"\n{heading}: {len(lines)} ({', '.join(statuses)})")
+        for text in lines:
+            print(f"  - {text}")
+    until = "until the app restarts" if kept == "memory" else "across a restart"
+    print(f"\n{run['summary']['rows']} readings, {run['summary']['errors']} errors. Kept {until}.")
 
 
 def main(args: list[str]) -> None:
@@ -171,7 +179,7 @@ def main(args: list[str]) -> None:
         for subscription in sorted({scope.split("/")[2] for scope in values["reader_scopes"]}):
             print(f"\nReading subscription {subscription}...")
             result = call(values, bearer, "collection_run_azure", {"subscriptionId": subscription})
-            show(values, bearer, result["run"])
+            show(values, bearer, result["run"], health.get("ledger", {}).get("kept", "memory"))
 
 
 if __name__ == "__main__":

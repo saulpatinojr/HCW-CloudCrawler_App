@@ -11,6 +11,12 @@ once, merge one before rebasing the next.
 
 ## [Unreleased]
 
+### Fixed
+
+- `scripts/cloud_crawler.py read` lists all of Azure Advisor's recommendations under one heading and retirements under
+  their own. It had put four of the five kinds of recommendation under "Services retiring". It also shows the resources
+  under a plain heading, and says correctly whether what was read survives a restart.
+
 ## [0.4.0] - 2026-12-27
 
 Release 0.4.0 of the App edition and of the engine `cloud-crawler-core`. The web page offers everything the engine can

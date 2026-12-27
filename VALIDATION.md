@@ -1107,3 +1107,27 @@ identity; a timed read of real Azure; how long the longer read takes on a large 
 **Known limits:** with Reader on some resource groups only, no rule about that subscription is ever shown as fully checked.
 Azure's own list carries no settings, so rules about settings need an uploaded inventory, and count only
 until it expires. The records are one file read and written whole, so this suits one team, not many.
+
+## Ran for release 0.4.0 on the deployment (2026-12-27)
+
+The release was published and the owner's development deployment was updated to it, with `keep_records = true` and
+`read_every_hours = 12`. No real identifier, address or host name is recorded here.
+
+| What | Result |
+| --- | --- |
+| Release [`v0.4.0`](https://github.com/saulpatinojr/HCW-CloudCrawler_App/releases/tag/v0.4.0) | [`publish-core.yml`](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/runs/52069398392) and [`publish-images.yml`](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/runs/52069398393) succeeded on the tag; the release has its four files |
+| The image | `docker.io/hybridcloudworks/img-cc-appliance-app@sha256:65435f6279a2f676faa0044b7fc342c6a07b3997109c77206d1be25fe62b728e` |
+| `terraform apply` | `4 added, 1 changed, 0 destroyed`, as the plan said: the storage account, its container, the rule that drops older versions, the appliance's role on the container, and the appliance itself |
+| `/api/health` | Version 0.4.0, `auth: entra`, `kept: azure-storage`, `saveFailed: false` |
+| Without a sign-in | `/api/page` and `/mcp` 401 |
+| The page in Microsoft Edge | Loaded with no message in the browser's console, and reached Microsoft's sign-in screen with no `AADSTS` error |
+| The first start | The identity could reach the new storage at the first try; no extra restarts were needed |
+| The timed read | Started by itself right after the start: 14 calls to Azure MCP in about 15 seconds, 57 readings in 10 pieces of evidence, 0 errors, then saved |
+| A restart of the running revision | The records were found and loaded: the same 10 pieces of evidence, by their ids. It did not read Azure again, because the last timed read was minutes old |
+| `scripts/cloud_crawler.py read` | 56 readings, 0 errors: 1 subscription, 7 resource groups, 34 resources, 10 recommendations, 0 retirements, 4 policies |
+
+The run also showed that `scripts/cloud_crawler.py read` put Advisor's recommendations under the heading for retirements,
+because it still expected Advisor to be asked twice. That is fixed after the release (the script is not part of the image).
+
+**Not verified:** anything on the live page behind the sign-in in this version; a decision (not only evidence) surviving a
+restart in Azure Storage; the second timed read, due 12 hours later; the read on a large subscription; browsers other than Edge.

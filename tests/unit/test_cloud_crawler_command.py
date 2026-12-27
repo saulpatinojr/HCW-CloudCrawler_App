@@ -73,6 +73,26 @@ def test_read_reads_each_subscription_once_and_prints_plain_lines(app, capsys):
     assert len(runs) == 1 and json.loads(runs[0].data)["params"]["arguments"] == {"subscriptionId": SUB}
 
 
+def test_advisor_categories_share_a_heading_and_retirements_have_their_own(monkeypatch, capsys):
+    asked = {"ev_1": {"category": "x"}, "ev_2": {"category": "x"}, "ev_3": {"category": "x", "sub-category": "x"}}
+    row = {"problem": "Use zones", "impact": "High", "impactedValue": "hcw-sample-plan"}
+
+    def call(values, bearer, tool, arguments):
+        provenance = {"parametersRedacted": asked[arguments["evidenceId"]]}
+        return {"evidence": {"provenance": provenance, "payload": {"rows": [row]}}}
+
+    monkeypatch.setattr(command, "call", call)
+    source = {"tool": "advisor_recommendation_list", "status": "ok", "itemCount": 1}
+    sources = [{**source, "evidenceIds": [e]} for e in asked]
+    failed = {**source, "status": "failed", "itemCount": 0, "evidenceIds": []}
+    run = {"sources": [*sources, failed], "summary": {"rows": 3, "errors": 1}}
+    for kept, says in (("memory", "until the app restarts"), ("azure-storage", "across a restart")):
+        command.show(VALUES, "stand-in", run, kept)
+        out = capsys.readouterr().out
+        assert "Azure Advisor recommendations: 2 (ok, failed)" in out and "Services that will be retired: 1 (ok)" in out
+        assert out.count("Azure Advisor") == 1 and f"Kept {says}." in out
+
+
 def test_the_token_goes_to_mcp_only_and_always_over_https(app):
     command.main(["tools"])
     assert all(r.full_url.startswith("https://hcw-sample-app.example.test/") for r in app)
