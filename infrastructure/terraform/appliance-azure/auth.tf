@@ -60,6 +60,9 @@ resource "azuread_application_identifier_uri" "azure_mcp" {
 resource "azuread_service_principal" "azure_mcp" {
   client_id                    = azuread_application.azure_mcp.client_id
   app_role_assignment_required = true
+
+  # Made after the URI, so removed before it: Entra refuses to delete this while the URI of its registration changes.
+  depends_on = [azuread_application_identifier_uri.azure_mcp]
 }
 
 # The one assignment: the appliance's managed identity may call the Azure MCP app.

@@ -248,6 +248,15 @@ def test_the_cleanup_removes_only_what_the_state_records_and_checks_it_is_gone()
     assert "az group exists" in script and "az role assignment list" in script and "deletedItems" in script
 
 
+def test_a_service_principal_is_removed_before_the_uri_of_its_registration():
+    """Side by side, Entra answers 400 "identifierUris changed concurrently" and the clean-up stops (2026-12-27)."""
+    uris = re.findall(r'resource "azuread_application_identifier_uri" "(\w+)"', ALL)
+    assert sorted(uris) == ["azure_mcp", "sign_in"]
+    for name in uris:
+        principal = block(ALL, f'resource "azuread_service_principal" "{name}"')
+        assert f"depends_on = [azuread_application_identifier_uri.{name}]" in principal
+
+
 def test_images_are_deployed_by_digest_and_never_by_a_floating_tag():
     variables = code(TF / "variables.tf")
     image = block(variables, 'variable "image_ref" {')
