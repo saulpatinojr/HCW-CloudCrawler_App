@@ -10,6 +10,8 @@ VALIDATION.md)."""
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -117,6 +119,27 @@ TODAY = date(2026, 10, 25)
 def test_the_register_is_sound_today():
     entries = parse_register(REGISTER.read_text(encoding="utf-8"))
     assert problems(entries, date.today()) == []
+
+
+USES_SQLITE = re.compile(r"sqlite|\bdbm\b|\bshelve\b", re.IGNORECASE)
+LOADS_SQLITE = """
+import importlib, pkgutil, sys
+for root in ("cloud_crawler_core", "cloud_crawler_appliance"):
+    for found in pkgutil.walk_packages(importlib.import_module(root).__path__, root + "."):
+        if not found.name.endswith("__main__"):
+            importlib.import_module(found.name)
+assert "cloud_crawler_appliance.mcp_server" in sys.modules
+sys.exit("sqlite is loaded" if {"sqlite3", "_sqlite3"} & set(sys.modules) else 0)
+"""
+
+
+def test_nothing_in_the_appliance_uses_sqlite():
+    """The SQLite entries of the register rest on this. It covers what is loaded when the modules are imported, and this
+    repository's own source; `dbm` and `shelve` can open SQLite later. It does not search the installed packages."""
+    loaded = subprocess.run([sys.executable, "-c", LOADS_SQLITE], capture_output=True, text=True, timeout=60)
+    assert loaded.returncode == 0, loaded.stderr
+    for folder in (ROOT / "src", ROOT / "packages" / "cloud-crawler-core" / "src"):
+        assert [p for p in folder.rglob("*.py") if USES_SQLITE.search(p.read_text(encoding="utf-8"))] == []
 
 
 def test_a_sound_entry_passes():

@@ -1160,5 +1160,6 @@ Fixes only. Nothing was deployed: there is no deployment since the removal above
 | The spreadsheet files in Microsoft Excel, before the release | 13 hostile names in each of the two files, opened with a comma and with a semicolon as separator. With a semicolon the old code's files ran 2 formulas each, the new code's none; with a comma none ran in either |
 
 **Not verified:** the spreadsheet files in LibreOffice or any other program; the image on Azure; the clean-up fix against
-the real Entra (see above). The image scan warns about two vulnerabilities in the base image's SQLite library that have no
-fix and no decision in `.trivyignore.yaml` yet: CVE-2026-154739 and CVE-2026-154740.
+the real Entra (see above). The image scan of this release warned about two vulnerabilities in the base image's SQLite library that have
+no fix: CVE-2026-154739 and CVE-2026-154740. They were reviewed afterwards, on 2026-12-27; the reasons are in
+`.trivyignore.yaml`.

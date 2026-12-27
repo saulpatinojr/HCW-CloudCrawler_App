@@ -138,6 +138,36 @@ vulnerabilities:
       reported it; reviewed with the other SQLite entries.
     owner: saulpatinojr
     expired_at: 2027-01-15
+  - id: CVE-2026-154739
+    statement: >-
+      sqlite3 (libsqlite3-0 3.46.1-7+deb13u2). Exploiting it needs a program that runs an attacker's SQL: an FTS5
+      (full-text search) table with a page size of 65536, then a NEAR query, which overflows a heap buffer. Nothing in
+      the appliance uses SQLite: importing every appliance and engine module (39) in the published v0.4.1 image (Python
+      3.15.3) loaded neither Python's sqlite3 module nor libsqlite3, and no Python file installed in its site-packages
+      mentions SQLite, dbm or shelve. tests/unit/test_image_scan.py fails if a module loads SQLite on import, or if the
+      appliance's or the engine's own source names one of the three. The library comes with the python base image and
+      cannot be removed, because the essential util-linux package needs it through liblastlog2-2. The container runs
+      one Python process as uid 10001. Debian marks it no-dsa (minor issue) for trixie and lists no fixed version for
+      any of its releases, sid included; SQLite fixed it in its source on 2026-12-16 (commit 2f98790dd224), after
+      3.55.0. Checked 2026-12-27; the date is the one of the other SQLite entries, so that they are read again
+      together.
+    owner: saulpatinojr
+    expired_at: 2027-01-15
+  - id: CVE-2026-154740
+    statement: >-
+      sqlite3 (libsqlite3-0 3.46.1-7+deb13u2). Exploiting it needs a program that opens an attacker's database file, or
+      runs an attacker's SQL, with a malformed FTS5 (full-text search) index, and then makes a prefix MATCH query,
+      which overflows a heap buffer. Nothing in the appliance uses SQLite: importing every appliance and engine module
+      (39) in the published v0.4.1 image (Python 3.15.3) loaded neither Python's sqlite3 module nor libsqlite3, and no
+      Python file installed in its site-packages mentions SQLite, dbm or shelve. tests/unit/test_image_scan.py fails if
+      a module loads SQLite on import, or if the appliance's or the engine's own source names one of the three. The
+      library comes with the python base image and cannot be removed, because the essential util-linux package needs it
+      through liblastlog2-2. The container runs one Python process as uid 10001. Debian marks it no-dsa (minor issue)
+      for trixie and lists no fixed version for any of its releases, sid included; SQLite fixed it in its source on
+      2026-12-16 (commit 2e21a28e8d6f), after 3.55.0. Checked 2026-12-27; the date is the one of the other SQLite
+      entries, so that they are read again together.
+    owner: saulpatinojr
+    expired_at: 2027-01-15
   - id: CVE-2026-91094
     statement: >-
       dpkg (dpkg 1.22.22). The directory traversal is in dpkg-source, when it unpacks a Debian 3.0 (quilt) source
