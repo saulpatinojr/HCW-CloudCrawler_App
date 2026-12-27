@@ -160,6 +160,13 @@ def test_the_new_words_are_a_closed_set_and_nothing_else_gets_past_the_guard(lou
         "server_timeout",
         "server_auth",
         "identity_unavailable",
+        "records_loaded",
+        "records_saved",
+        "records_unreadable",
+        "records_unavailable",
+        "records_conflict",
+        "records_too_large",
+        "scheduled_read",
     }
     # none of them shadows a word the engine already allows, and `server_version` is the engine's own
     assert not {w.value for w in logs.Word} & ALLOWED_WORDS and "server_version" in ALLOWED_WORDS

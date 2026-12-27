@@ -100,6 +100,12 @@ def _check_azmcp_url(url: str) -> None:
         )
 
 
+# One blob in Azure Storage, on Microsoft's own storage host: the managed identity's token goes to this address.
+_RECORDS_BLOB_URL = re.compile(
+    r"https://[a-z0-9]{3,24}\.blob\.core\.windows\.net/[a-z0-9](?:-?[a-z0-9]){2,62}/[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.json"
+)
+MAX_READ_EVERY_HOURS = 168
+
 AUTH_MODES = ("off", "entra")
 DEFAULT_HUMAN_SCOPE = "access_as_user"
 DEFAULT_CLOCK_SKEW_SECONDS = 60
@@ -220,6 +226,13 @@ class Settings:
     web_client_id: str = ""
     # The subscriptions the page reads. Shown only to someone signed in.
     web_subscription_ids: tuple[str, ...] = ()
+    # Where the ledger is kept across a restart (records.py): a file on this computer, or one blob in Azure Storage
+    # reached with a managed identity. Neither set: memory only.
+    records_file: str = ""
+    records_blob_url: str = ""
+    records_identity_client_id: str = ""
+    # Read the subscriptions above on a timer (schedule.py). 0: only when a person asks.
+    read_every_hours: int = 0
 
     @property
     def web_page(self) -> bool:
@@ -283,8 +296,30 @@ class Settings:
                 "appliance's own managed identity"
             )
 
+    def _check_records_and_schedule(self) -> None:
+        if self.records_file and self.records_blob_url:
+            raise ValueError(
+                "CC_RECORDS_FILE and CC_RECORDS_BLOB_URL are both set; the records have one place, pick one"
+            )
+        if self.records_blob_url and not _RECORDS_BLOB_URL.fullmatch(self.records_blob_url):
+            raise ValueError(
+                "CC_RECORDS_BLOB_URL must be https://<account>.blob.core.windows.net/<container>/<name>.json, with "
+                "nothing after it"
+            )
+        if bool(self.records_blob_url) != bool(self.records_identity_client_id):
+            raise ValueError("CC_RECORDS_BLOB_URL and CC_RECORDS_IDENTITY_CLIENT_ID need each other")
+        if self.records_identity_client_id and not _GUID.match(self.records_identity_client_id):
+            raise ValueError("CC_RECORDS_IDENTITY_CLIENT_ID must be the client id (a GUID) of a managed identity")
+        if not 0 <= self.read_every_hours <= MAX_READ_EVERY_HOURS:
+            raise ValueError(f"CC_READ_EVERY_HOURS must be between 0 (off) and {MAX_READ_EVERY_HOURS}")
+        if self.read_every_hours and self.azmcp_mode == "off":
+            raise ValueError("CC_READ_EVERY_HOURS needs a way to read Azure: set CC_AZMCP_MODE")
+        if self.read_every_hours and not self.web_subscription_ids:
+            raise ValueError("CC_READ_EVERY_HOURS needs CC_WEB_SUBSCRIPTION_IDS set to the subscriptions to read")
+
     def __post_init__(self) -> None:
         self._check_azmcp()
+        self._check_records_and_schedule()
         if self.auth_mode not in AUTH_MODES:
             raise ValueError(f"CC_AUTH_MODE must be one of {', '.join(AUTH_MODES)}")
         if self.auth_mode == "off":
@@ -355,4 +390,8 @@ class Settings:
             allow_unauthenticated_non_loopback=allow,
             web_client_id=env.get("CC_WEB_CLIENT_ID", "").strip().lower(),
             web_subscription_ids=_guids(env, "CC_WEB_SUBSCRIPTION_IDS"),
+            records_file=env.get("CC_RECORDS_FILE", "").strip(),
+            records_blob_url=env.get("CC_RECORDS_BLOB_URL", "").strip(),
+            records_identity_client_id=env.get("CC_RECORDS_IDENTITY_CLIENT_ID", "").strip().lower(),
+            read_every_hours=_int(env, "CC_READ_EVERY_HOURS", 0),
         )

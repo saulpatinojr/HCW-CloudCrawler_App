@@ -175,7 +175,13 @@ def test_a_group_that_is_still_there_is_reported(folder):
 
 
 @pytest.mark.parametrize(
-    "answer, code", [({"T_ROLES": "1"}, 1), ({"T_ROLE_ERROR": "Forbidden"}, 1), ({"T_ROLE_ERROR": "ScopeNotFound"}, 0)]
+    "answer, code",
+    [
+        ({"T_ROLES": "1"}, 1),
+        ({"T_ROLE_ERROR": "Forbidden"}, 1),
+        ({"T_ROLE_ERROR": "ScopeNotFound"}, 0),
+        ({"T_ROLE_ERROR": "ResourceNotFound"}, 0),
+    ],
 )
 def test_a_role_counts_as_gone_only_when_azure_says_so(folder, answer, code):
     done = folder.run(**answer)
@@ -202,3 +208,13 @@ def test_a_sign_in_registration_made_by_hand_is_named_as_not_included(folder):
     folder.state("state.json", RG, ROLE)
     done = folder.run()
     assert done.returncode == 0 and "Not included: the sign-in app registration (api://sample)" in done.stdout
+
+
+def test_it_says_that_the_kept_records_go_too(folder):
+    folder.state(
+        "state.json", RG, resource("azurerm_storage_account", "records", id=f"{GROUP}/x", name="hcwsamplest01")
+    )
+    done = folder.run("-Preview")
+    assert "Included: the appliance's kept records" in done.stdout, done.stdout + done.stderr
+    folder.state("state.json", RG)
+    assert "kept records" not in folder.run("-Preview").stdout

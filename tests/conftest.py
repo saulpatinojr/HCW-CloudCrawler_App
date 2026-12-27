@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import socket
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 import uvicorn
+from cloud_crawler_core.ledger import InMemoryLedger
 from hosted_fakes import (
     FAKE_AUDIENCE,
     FAKE_IDENTITY_CLIENT_ID,
@@ -15,9 +18,11 @@ from hosted_fakes import (
     FakeAzureMcp,
     FakeIdentityEndpoint,
 )
+from mcp.client import Client
 
 from cloud_crawler_appliance.api import create_app
 from cloud_crawler_appliance.config import Settings
+from cloud_crawler_appliance.mcp_server import build_mcp_server
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLES = ROOT / "samples"
@@ -42,6 +47,25 @@ def wave_one_decision() -> dict:
 @pytest.fixture
 def observations_decision() -> dict:
     return json.loads((SAMPLES / "decision-azure-observations.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def made_decision():
+    """`make(sample, **changes)`: the record `adr_create` makes of a sample, with a new id each time."""
+
+    def make(sample: dict, **changes):
+        async def create():
+            ledger = InMemoryLedger()
+            async with Client(build_mcp_server(ledger)) as client:
+                await client.call_tool("adr_create", {"decision": sample})
+            return next(iter(ledger.decisions.values()))
+
+        # In a thread of its own: a test may ask for one while its own event loop runs.
+        with ThreadPoolExecutor(1) as pool:
+            record = pool.submit(asyncio.run, create()).result()
+        return record.model_validate({**record.model_dump(), **changes})
+
+    return make
 
 
 @pytest.fixture

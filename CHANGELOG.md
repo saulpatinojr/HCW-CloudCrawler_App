@@ -11,6 +11,26 @@ once, merge one before rebasing the next.
 
 ## [Unreleased]
 
+### Added
+
+- **The records can be kept across a restart.** `CC_RECORDS_FILE` keeps them in a file on this computer;
+  `CC_RECORDS_BLOB_URL` with `CC_RECORDS_IDENTITY_CLIENT_ID` keeps them in Azure Storage, reached with the appliance's
+  managed identity and never with a key. Records that exist but cannot be read stop the start-up instead of being
+  replaced, and two copies running at once add to each other's records or refuse, but never overwrite. With neither
+  setting they stay in memory, as before.
+- **Azure can be read on a timer.** `CC_READ_EVERY_HOURS` reads the subscriptions in `CC_WEB_SUBSCRIPTION_IDS` every so
+  many hours and checks every accepted decision. Off by default.
+- The deployment has `keep_records` (a storage account without keys, and access for the appliance's identity to its one
+  container) and `read_every_hours`. Both are off by default.
+- `/api/health` says where the records are (`ledger.kept`) and whether the last save failed (`ledger.saveFailed`).
+  `/api/page` also gives `readEveryHours`, `kept`, `evidenceTtlHours` and `version`.
+- Engine: `InMemoryLedger` has `dump`, `load` and `prune`. When the records are kept, pruning leaves the findings of each
+  decision's last two checks, and drops evidence that expired over a week ago and that nothing kept or open cites.
+
+### Changed
+
+- `collection_run_azure` answers `overloaded` at once when another read is going, instead of waiting a few seconds first.
+
 ## [0.3.0] - 2026-12-26
 
 Release 0.3.0 of the App edition and of the engine `cloud-crawler-core`. The appliance gets a web page and can be opened

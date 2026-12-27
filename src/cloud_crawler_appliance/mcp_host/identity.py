@@ -1,5 +1,5 @@
-"""The appliance's own managed identity, asked for one thing: a token for the Azure MCP application (ADR 0008,
-decision 2.4).
+"""The appliance's own managed identity, asked for a token for one audience at a time: the Azure MCP application
+(ADR 0008, decision 2.4) or, when the records are kept in Azure Storage, that (records.py).
 
 Inside an Azure container app, the platform hands the container two variables: `IDENTITY_ENDPOINT` (a local address)
 and `IDENTITY_HEADER` (a value the platform rotates, sent back as a header so that only code inside the container can
@@ -7,9 +7,8 @@ ask). A token is one plain HTTP `GET` to that address (Microsoft Learn, "Managed
 REST endpoint reference: https://learn.microsoft.com/azure/container-apps/managed-identity). No Azure SDK is used or
 installed.
 
-The token is for the Azure MCP application only; it is not a token for Azure Resource Manager. It is kept in memory
-until shortly before it expires and is never written to a log, a file, the ledger, an error message or a response.
-Neither is the value of `IDENTITY_HEADER`.
+No token is ever asked for Azure Resource Manager. A token is kept in memory until shortly before it expires and is
+never written to a log, a file, the ledger, an error message or a response. Neither is the value of `IDENTITY_HEADER`.
 """
 
 from __future__ import annotations
@@ -41,7 +40,7 @@ REFRESH_MARGIN_SECONDS = 300
 MAX_TOKEN_CHARS = 16_384
 MAX_RESPONSE_BYTES = 65_536
 
-_UNAVAILABLE = "the managed identity endpoint gave no token for the Azure MCP application"
+_UNAVAILABLE = "the managed identity endpoint gave no token"
 
 
 def _unavailable() -> HostError:
