@@ -20,9 +20,10 @@ once, merge one before rebasing the next.
   their own. It had put four of the five kinds of recommendation under "Services retiring". It also shows the resources
   under a plain heading, and says correctly whether what was read survives a restart.
 - The two spreadsheet downloads (`findings.csv` and the page's **Download this list**) no longer let a name run as a
-  formula on a computer whose list separator is a semicolon (seen in Excel). There a spreadsheet starts a new cell after every semicolon
-  or line break inside a name, and only the start of a whole cell was guarded. Text that would start a formula now gets an
-  apostrophe in front in those places too, and after a tab. The engine writes `findings.csv`, so the AddOn gets this with the next release.
+  formula on a computer whose list separator is a semicolon (seen in Excel). There a spreadsheet starts a new cell
+  after every semicolon or line break inside a name, and only the start of a whole cell was guarded. Text that would
+  start a formula now gets an apostrophe in front in those places too, and after a tab. The engine writes
+  `findings.csv`, so the AddOn gets this with the next release.
 
 ## [0.4.0] - 2026-12-27
 
