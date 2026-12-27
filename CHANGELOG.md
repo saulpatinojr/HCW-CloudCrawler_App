@@ -11,6 +11,12 @@ once, merge one before rebasing the next.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
+Release 0.4.0 of the App edition and of the engine `cloud-crawler-core`. The web page offers everything the engine can
+check, the appliance can keep its records across a restart and read Azure by itself on a timer, and a broken rule is
+closed only when something was read that shows it is gone.
+
 ### Added
 
 - **The web page does much more.** It offers all fifteen kinds of rule with forms for their values, scope and severity;

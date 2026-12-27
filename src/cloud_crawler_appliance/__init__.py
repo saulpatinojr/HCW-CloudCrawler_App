@@ -1,4 +1,4 @@
 """Cloud Crawler, App edition: the appliance application around the cloud-crawler-core engine."""
 
 ADDON_ID = "cloud-crawler"
-__version__ = "0.3.0"
+__version__ = "0.4.0"
