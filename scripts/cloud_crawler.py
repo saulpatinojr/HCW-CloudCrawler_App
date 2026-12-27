@@ -16,6 +16,7 @@ kept encrypted for this Windows user (Keychain or the keyring elsewhere) and is 
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import urllib.error
@@ -25,10 +26,21 @@ from pathlib import Path
 FOLDER = Path(__file__).resolve().parents[1] / "infrastructure" / "terraform" / "appliance-azure"
 CACHE = Path.home() / ".cloud-crawler" / "sign-in.bin"
 TIMEOUT = 120
+HOST = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)*\.azurecontainerapps\.(io|us|cn)")
 
 
 class Problem(Exception):
     """Something the person can act on; printed without a traceback."""
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """The appliance never redirects. urllib would carry the sign-in along to wherever a redirect points."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
 
 
 def deployment() -> dict:
@@ -36,6 +48,8 @@ def deployment() -> dict:
     values = {k: v["value"] for k, v in json.loads(run.stdout or "{}").items()} if run.returncode == 0 else {}
     if not values.get("appliance_fqdn"):
         raise Problem(f"No deployment is recorded in {FOLDER}.")
+    if not HOST.fullmatch(values["appliance_fqdn"]):
+        raise Problem("The recorded address is not an Azure Container Apps address, so no sign-in is sent to it.")
     if not values.get("client_application_client_id"):
         raise Problem("The deployment is closed to the outside. Set appliance_allowed_ip_ranges and apply it first.")
     return values
@@ -64,7 +78,7 @@ def token(values: dict) -> str:
 
 def ask(request: urllib.request.Request) -> dict:
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as answer:  # noqa: S310 - always https, see base()
+        with OPENER.open(request, timeout=TIMEOUT) as answer:
             return json.load(answer)
     except urllib.error.HTTPError as error:
         if error.code == 403:

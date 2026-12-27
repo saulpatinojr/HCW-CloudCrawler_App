@@ -63,7 +63,7 @@ resource "azuread_app_role_assignment" "sign_in_user" {
 # What people sign in WITH once the appliance is open (ADR 0009): the program scripts/cloud_crawler.py. A public client:
 # it runs on a person's own computer, so it has no password or certificate, and the browser hands the answer back to
 # that computer only (http://localhost). It is an application of its own so that no other program, the Azure CLI
-# included, can ask for a token for the appliance.
+# included, has to be allowed to ask without a consent screen.
 resource "azuread_application" "client" {
   count                   = local.create_sign_in && local.appliance_external ? 1 : 0
   display_name            = "HCW Cloud Crawler client (${var.environment})"
@@ -89,7 +89,8 @@ resource "azuread_service_principal" "client" {
   client_id = azuread_application.client[0].client_id
 }
 
-# Only this client may ask for the scope without a consent screen. Who may sign in is still sign_in_user above.
+# Only this client may ask for the scope without a consent screen. Another one could still ask a listed person for consent,
+# where the directory allows that, so this does not prove which program is calling. Who may sign in is still sign_in_user above.
 resource "azuread_application_pre_authorized" "client" {
   count                = length(azuread_application.client)
   application_id       = azuread_application.sign_in[0].id

@@ -34,7 +34,8 @@ In PowerShell 7, on the computer that made the deployment:
 
 1. Look up your address: `(Invoke-RestMethod https://api.ipify.org)`
 2. In `terraform/appliance-azure/terraform.tfvars`, add `appliance_allowed_ip_ranges = ["<your address>/32"]`, then plan
-   and apply as before. Only the appliance opens; the Azure MCP container never does.
+   and apply as before. Only the appliance opens; the Azure MCP container never does. It
+   needs the sign-in registration this folder makes, so it does not combine with `appliance_auth_audience`.
 3. From the repository's top folder: `uv run scripts/cloud_crawler.py read`. Your browser opens once for the sign-in.
    You should see your resource groups, recommendations and policies. `tools` lists what else it can be asked.
 

@@ -120,7 +120,11 @@ variable "appliance_allowed_ip_ranges" {
   default     = []
   validation {
     condition     = alltrue([for r in var.appliance_allowed_ip_ranges : can(cidrnetmask(r)) && try(tonumber(split("/", r)[1]) >= 24, false)])
-    error_message = "appliance_allowed_ip_ranges must hold IPv4 ranges from /24 to /32, for example \"203.0.113.7/32\". Wider ranges are refused, so it can never be opened to everyone."
+    error_message = "appliance_allowed_ip_ranges must hold IPv4 ranges from /24 to /32, for example \"203.0.113.7/32\". Wider ranges are refused, so it is not opened to everyone by mistake."
+  }
+  validation {
+    condition     = length(var.appliance_allowed_ip_ranges) <= 10
+    error_message = "appliance_allowed_ip_ranges takes at most 10 ranges."
   }
   validation {
     condition     = length(distinct(var.appliance_allowed_ip_ranges)) == length(var.appliance_allowed_ip_ranges)

@@ -260,10 +260,11 @@ resource "azurerm_container_app" "appliance" {
   tags                         = local.tags
 
   lifecycle {
-    # An open appliance nobody can sign in to is a mistake, not a setting (ADR 0009).
+    # Open only with the registration made here, which gives tokens to the listed people and nobody else. Terraform cannot
+    # see whether a registration made by hand does (ADR 0009).
     precondition {
-      condition     = !local.appliance_external || !local.create_sign_in || length(var.sign_in_user_object_ids) > 0
-      error_message = "appliance_allowed_ip_ranges opens the appliance, but sign_in_user_object_ids names nobody who may sign in. List at least one person."
+      condition     = !local.appliance_external || (local.create_sign_in && length(var.sign_in_user_object_ids) > 0)
+      error_message = "appliance_allowed_ip_ranges opens the appliance, but nothing says who may sign in. List at least one person in sign_in_user_object_ids, and leave appliance_auth_audience unset."
     }
   }
 

@@ -353,6 +353,15 @@ run "an_open_appliance_nobody_can_sign_in_to_is_refused" {
   expect_failures = [azurerm_container_app.appliance]
 }
 
+run "opening_with_a_registration_made_by_hand_is_refused" {
+  command = plan
+  variables {
+    sign_in_user_object_ids     = ["00000000-0000-0000-0000-000000000021"]
+    appliance_allowed_ip_ranges = ["203.0.113.7/32"]
+  }
+  expect_failures = [azurerm_container_app.appliance]
+}
+
 run "opening_to_everyone_is_refused" {
   command = plan
   variables {

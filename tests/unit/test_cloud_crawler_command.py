@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import http.server
 import importlib.util
 import io
 import json
 import re
+import threading
 import urllib.error
 from pathlib import Path
 
@@ -57,7 +59,7 @@ def app(monkeypatch):
 
     monkeypatch.setattr(command, "deployment", lambda: VALUES)
     monkeypatch.setattr(command, "token", lambda values: "stand-in")
-    monkeypatch.setattr(command.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(command.OPENER, "open", urlopen)
     return seen
 
 
@@ -91,11 +93,39 @@ def test_a_refused_tool_and_a_wrong_command_are_explained(app):
             command.main(wrong)
 
 
+def test_a_redirect_is_not_followed_so_the_token_stays_here():
+    arrived = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_response(302)
+            self.send_header("Location", f"http://localhost:{self.server.server_port}/elsewhere")
+            self.end_headers()
+
+        def do_GET(self):
+            arrived.append(self.headers.get("Authorization"))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        request = command.urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/mcp", data=b"{}", headers={"Authorization": "Bearer stand-in"}
+        )
+        with pytest.raises(command.Problem, match="302"):
+            command.ask(request)
+        server.shutdown()
+    assert arrived == []
+
+
 def test_a_changed_address_says_what_to_do(monkeypatch):
     def refuse(request, timeout):
         raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, io.BytesIO(b""))
 
-    monkeypatch.setattr(command.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(command.OPENER, "open", refuse)
     with pytest.raises(command.Problem, match="appliance_allowed_ip_ranges"):
         command.ask(command.urllib.request.Request("https://hcw-sample-app.example.test/api/health"))
 
@@ -104,7 +134,12 @@ def test_a_changed_address_says_what_to_do(monkeypatch):
     "outputs, says",
     [
         ({}, "No deployment"),
-        ({"appliance_fqdn": {"value": "a"}, "client_application_client_id": {"value": None}}, "closed"),
+        (
+            {"appliance_fqdn": {"value": "a.azurecontainerapps.io"}, "client_application_client_id": {"value": None}},
+            "closed",
+        ),
+        ({"appliance_fqdn": {"value": "a.azurecontainerapps.io.example.test"}}, "not an Azure"),
+        ({"appliance_fqdn": {"value": "example.test/a.azurecontainerapps.io"}}, "not an Azure"),
     ],
 )
 def test_no_deployment_or_a_closed_one_is_said(monkeypatch, outputs, says):
