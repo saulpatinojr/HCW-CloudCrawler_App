@@ -18,6 +18,10 @@ sign_in_user_object_ids = ["00000000-0000-0000-0000-000000000021"]
 # line above is then ignored, and cleanup.ps1 leaves your registration alone.
 # appliance_auth_audience = "api://00000000-0000-0000-0000-000000000003"
 
+# Who may reach the appliance over the internet: your own public address, ending in /32. Leave it out to keep the
+# appliance closed. People still have to sign in.
+# appliance_allowed_ip_ranges = ["203.0.113.7/32"]
+
 # The Azure region and the short code your resource names use for it. Both are yours to choose.
 # location       = ...
 # location_short = ...

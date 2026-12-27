@@ -23,9 +23,23 @@ step, after reading the plan:
 [Deploy to Azure](https://docs.hybridcloudworks.com/apps/cloud-crawler/deploy-to-azure/). The image is published by `.github/workflows/publish-images.yml`
 (README, "Releasing the image").
 
-Not here yet: a way in from outside the environment, the settings for the on-behalf-of flow (forwarding a person's own
+Not here yet: the settings for the on-behalf-of flow (forwarding a person's own
 token), a virtual network, and a database for the ledger. Nothing in this folder names a tenant, subscription, region,
 resource group or DNS name.
+
+## Use a deployment from your computer
+
+A deployment is closed to the outside until you list your own public address ([ADR 0009](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0009-the-appliance-may-be-opened-to-listed-addresses/)).
+In PowerShell 7, on the computer that made the deployment:
+
+1. Look up your address: `(Invoke-RestMethod https://api.ipify.org)`
+2. In `terraform/appliance-azure/terraform.tfvars`, add `appliance_allowed_ip_ranges = ["<your address>/32"]`, then plan
+   and apply as before. Only the appliance opens; the Azure MCP container never does.
+3. From the repository's top folder: `uv run scripts/cloud_crawler.py read`. Your browser opens once for the sign-in.
+   You should see your resource groups, recommendations and policies. `tools` lists what else it can be asked.
+
+A home address changes now and then. The command then says "Refused (403)": repeat steps 1 and 2. To close it again,
+remove the line and apply.
 
 ## Remove a deployment
 

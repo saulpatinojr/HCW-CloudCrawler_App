@@ -72,7 +72,7 @@ def test_the_azure_mcp_arguments_are_the_ones_the_contract_lists_in_that_order()
     assert not re.search(r"(?m)^\s*command\s*=", ALL), "the image's own start command is kept (ADR 0008, decision 1.3)"
 
 
-def test_both_apps_are_internal_one_replica_each_with_http_probes():
+def test_only_the_appliance_can_be_opened_one_replica_each_with_http_probes():
     for app, path in (("azure_mcp", "/health"), ("appliance", "/api/health")):
         body = block(MAIN, f'resource "azurerm_container_app" "{app}" {{')
         assert "allow_insecure_connections = false" in body and "target_port                = 8080" in body
@@ -88,10 +88,12 @@ def test_both_apps_are_internal_one_replica_each_with_http_probes():
     azure_mcp = block(MAIN, 'resource "azurerm_container_app" "azure_mcp" {')
     assert "external_enabled           = false" in azure_mcp, "the Azure MCP app has no switch: it is always internal"
     appliance = block(MAIN, 'resource "azurerm_container_app" "appliance" {')
-    assert "external_enabled           = var.appliance_external_enabled" in appliance
-    assert "condition     = !var.appliance_external_enabled" in appliance, "the plan refuses an external appliance"
-    variable = block(code(TF / "variables.tf"), 'variable "appliance_external_enabled" {')
-    assert "default     = false" in variable
+    assert "external_enabled           = local.appliance_external\n" in appliance
+    assert "appliance_external = length(var.appliance_allowed_ip_ranges) > 0" in MAIN, "open only to listed addresses"
+    assert 'action           = "Allow"' in appliance and '"Deny"' not in appliance
+    assert "ip_security_restriction" not in azure_mcp
+    variable = block(code(TF / "variables.tf"), 'variable "appliance_allowed_ip_ranges" {')
+    assert "default     = []" in variable and ">= 24" in variable, "closed by default, and never open to a wide range"
 
 
 def test_each_app_has_its_own_identity_and_reader_goes_to_the_azure_mcp_identity_only():

@@ -114,10 +114,18 @@ variable "azure_mcp_disable_https_redirection" {
   default     = false
 }
 
-variable "appliance_external_enabled" {
-  type        = bool
-  description = "Whether the appliance is reachable from outside its Container Apps environment. Leave false: the plan refuses true until a later decision record covers the appliance's callers (ADR 0008, decision 1.5). The Azure MCP app has no such switch; it is always internal."
-  default     = false
+variable "appliance_allowed_ip_ranges" {
+  type        = list(string)
+  description = "Public IPv4 addresses that may reach the appliance from outside its environment, as CIDR ranges: \"203.0.113.7/32\" is one address. Empty (the default) keeps it internal. Callers still have to sign in (ADR 0009). The Azure MCP app has no such setting; it is always internal."
+  default     = []
+  validation {
+    condition     = alltrue([for r in var.appliance_allowed_ip_ranges : can(cidrnetmask(r)) && try(tonumber(split("/", r)[1]) >= 24, false)])
+    error_message = "appliance_allowed_ip_ranges must hold IPv4 ranges from /24 to /32, for example \"203.0.113.7/32\". Wider ranges are refused, so it can never be opened to everyone."
+  }
+  validation {
+    condition     = length(distinct(var.appliance_allowed_ip_ranges)) == length(var.appliance_allowed_ip_ranges)
+    error_message = "appliance_allowed_ip_ranges must not repeat a range."
+  }
 }
 
 variable "tags" {

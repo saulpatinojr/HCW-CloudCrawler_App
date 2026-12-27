@@ -42,8 +42,9 @@ variables {
   location                = "samplecentral"
   location_short          = "smp"
   # The defaults, written out: terraform test also reads a terraform.tfvars in this folder.
-  environment             = "prod"
-  sign_in_user_object_ids = []
+  environment                 = "prod"
+  sign_in_user_object_ids     = []
+  appliance_allowed_ip_ranges = []
 }
 
 # The shape of the deployment: two apps, both internal, one copy each, by digest.
@@ -308,13 +309,56 @@ run "a_scope_that_is_not_a_subscription_or_resource_group_is_refused" {
   expect_failures = [var.reader_scopes]
 }
 
-# The appliance stays internal until a later decision record says otherwise (ADR 0008, decision 1.5).
-run "an_external_appliance_is_refused" {
+# Opening the appliance (ADR 0009): to the listed addresses only, never the Azure MCP app, never without a person who may
+# sign in, and never to a wide range.
+run "open_to_the_listed_addresses_only" {
   command = plan
   variables {
-    appliance_external_enabled = true
+    appliance_auth_audience     = null
+    sign_in_user_object_ids     = ["00000000-0000-0000-0000-000000000021"]
+    appliance_allowed_ip_ranges = ["203.0.113.7/32", "198.51.100.0/24"]
+  }
+  assert {
+    condition     = azurerm_container_app.appliance.ingress[0].external_enabled && !azurerm_container_app.azure_mcp.ingress[0].external_enabled
+    error_message = "the appliance opens and the Azure MCP app stays internal"
+  }
+  assert {
+    condition     = [for r in azurerm_container_app.appliance.ingress[0].ip_security_restriction : "${r.action} ${r.ip_address_range}"] == ["Allow 203.0.113.7/32", "Allow 198.51.100.0/24"]
+    error_message = "every listed range is an Allow rule and there is no other rule"
+  }
+  assert {
+    condition     = output.appliance_settings.CC_ALLOWED_HOSTS == "ca-cc-appliance-prod-smp-01.hcw-sample-env.example.test" && output.appliance_settings.CC_AUTH_MODE == "entra" && output.appliance_fqdn == output.appliance_settings.CC_ALLOWED_HOSTS
+    error_message = "it answers on its outside name and sign-in stays on"
+  }
+  assert {
+    condition     = length(azuread_application.client) == 1 && length(azuread_application_pre_authorized.client) == 1 && azuread_application.client[0].public_client[0].redirect_uris == toset(["http://localhost"])
+    error_message = "one public client, which answers to this computer only"
+  }
+}
+
+run "closed_by_default_and_without_a_client" {
+  command = plan
+  assert {
+    condition     = length(azurerm_container_app.appliance.ingress[0].ip_security_restriction) == 0 && length(azuread_application.client) == 0
+    error_message = "no address listed: internal, no rule, no client registration"
+  }
+}
+
+run "an_open_appliance_nobody_can_sign_in_to_is_refused" {
+  command = plan
+  variables {
+    appliance_auth_audience     = null
+    appliance_allowed_ip_ranges = ["203.0.113.7/32"]
   }
   expect_failures = [azurerm_container_app.appliance]
+}
+
+run "opening_to_everyone_is_refused" {
+  command = plan
+  variables {
+    appliance_allowed_ip_ranges = ["0.0.0.0/0"]
+  }
+  expect_failures = [var.appliance_allowed_ip_ranges]
 }
 
 # The HCW naming convention and the seven-tag contract, and one resource group for everything.

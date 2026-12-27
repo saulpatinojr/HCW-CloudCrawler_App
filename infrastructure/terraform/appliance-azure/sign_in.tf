@@ -5,6 +5,7 @@
 # Like the one in auth.tf it holds no password, certificate or federated credential: it only names an audience.
 
 locals {
+  sign_in_scope_id        = uuidv5("url", "https://github.com/saulpatinojr/HCW-CloudCrawler_App/scope/access_as_user")
   create_sign_in          = var.appliance_auth_audience == null
   appliance_auth_audience = local.create_sign_in ? "api://${azuread_application.sign_in[0].client_id} ${azuread_application.sign_in[0].client_id}" : var.appliance_auth_audience
 }
@@ -21,7 +22,7 @@ resource "azuread_application" "sign_in" {
 
     # The delegated scope a person's token must carry for the human-only tools (CC_ENTRA_HUMAN_SCOPE's default).
     oauth2_permission_scope {
-      id                         = uuidv5("url", "https://github.com/saulpatinojr/HCW-CloudCrawler_App/scope/access_as_user")
+      id                         = local.sign_in_scope_id
       value                      = "access_as_user"
       type                       = "User"
       enabled                    = true
@@ -57,4 +58,41 @@ resource "azuread_app_role_assignment" "sign_in_user" {
   app_role_id         = "00000000-0000-0000-0000-000000000000"
   principal_object_id = each.value
   resource_object_id  = azuread_service_principal.sign_in[0].object_id
+}
+
+# What people sign in WITH once the appliance is open (ADR 0009): the program scripts/cloud_crawler.py. A public client:
+# it runs on a person's own computer, so it has no password or certificate, and the browser hands the answer back to
+# that computer only (http://localhost). It is an application of its own so that no other program, the Azure CLI
+# included, can ask for a token for the appliance.
+resource "azuread_application" "client" {
+  count                   = local.create_sign_in && local.appliance_external ? 1 : 0
+  display_name            = "HCW Cloud Crawler client (${var.environment})"
+  description             = "The command people use to sign in to the Cloud Crawler appliance. Holds no password and no certificate. Managed by Terraform."
+  sign_in_audience        = "AzureADMyOrg"
+  prevent_duplicate_names = true
+
+  public_client {
+    redirect_uris = ["http://localhost"]
+  }
+
+  required_resource_access {
+    resource_app_id = azuread_application.sign_in[0].client_id
+    resource_access {
+      id   = local.sign_in_scope_id
+      type = "Scope"
+    }
+  }
+}
+
+resource "azuread_service_principal" "client" {
+  count     = length(azuread_application.client)
+  client_id = azuread_application.client[0].client_id
+}
+
+# Only this client may ask for the scope without a consent screen. Who may sign in is still sign_in_user above.
+resource "azuread_application_pre_authorized" "client" {
+  count                = length(azuread_application.client)
+  application_id       = azuread_application.sign_in[0].id
+  authorized_client_id = azuread_application.client[0].client_id
+  permission_ids       = [local.sign_in_scope_id]
 }

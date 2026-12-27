@@ -1031,9 +1031,10 @@ waiting for. No real identifier is recorded here.
 | Azure MCP app, from inside the appliance container | `GET /health` 200; a call without a token 401. It honours its arguments and answered no redirect |
 | Appliance, from inside its container | `/api/health`: version 0.2.1, `azureConnectivity: http-managed-identity`, `auth: entra`; `POST /mcp` without a token 401 |
 | The standard collection sequence over the hosted connection | Five tools `ok`, 18 rows, no error, `identityMode: managed-identity`. It was started by a script in the container that used the appliance's own settings and code, not through its `/mcp` endpoint |
+| Opened to one address (`appliance_allowed_ip_ranges`, ADR 0009) | `3 added, 1 changed, 0 destroyed`. From that address: `/api/health` 200, `POST /mcp` without a token 401, plain HTTP redirected (301). From another address (the environment's own): 403. The Azure MCP app from outside: 404 |
+| A person using it: `scripts/cloud_crawler.py read` | The owner signed in with a browser; HTTPS on the public host name and the `api://` scope worked; the run was accepted as a person's (`trigger: operator`): 5 evidence, 18 rows, 0 errors |
 | `cleanup.ps1 -Preview` against the live deployment | Listed exactly the 16 items and removed nothing |
 
-**Not verified:** a signed-in person calling the deployed `/mcp` (nothing outside the environment can reach it); the
-same run with Reader removed; `cleanup.ps1` actually removing a deployment (its
+**Not verified:** the same run with Reader removed; a person who is not listed being refused a token; `cleanup.ps1` actually removing a deployment (its
 behaviour is tested against stand-ins in `tests/unit/test_cleanup_script.py`). Its limit: an app registration that takes
 longer than a minute to appear in the directory's recycle bin would be reported gone and stay there for 30 days.

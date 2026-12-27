@@ -4,15 +4,16 @@
 #                      permission is the application role on the Azure MCP server's app registration (auth.tf).
 #   ca-cc-azmcp-*      Microsoft's Azure MCP Server 3.0.0 image, by digest, unchanged. Its identity (id-cc-azmcp-*) has
 #                      the built-in Reader role on each scope in reader_scopes, and nothing else.
-# Both apps have internal ingress only (reachable from other apps in this environment, not from outside it), one
-# replica each, and health probes. No virtual network, no database, no registry credential (both images are public).
+# The Azure MCP app has internal ingress only (reachable from the appliance, not from outside the environment). So has the
+# appliance, unless appliance_allowed_ip_ranges lists addresses: then those, and no others, can reach it (ADR 0009).
+# One replica each, and health probes. No virtual network, no database, no registry credential (both images are public).
 #
 # No secret is created, read or stored: no password or certificate on the app registration, no `secret` block on
 # either app, no sensitive output. The state holds identifiers only (client ids, object ids, resource ids).
 #
 # Validated and tested in CI with mocked providers (no sign-in). `terraform apply` is the owner's step after reading
-# the plan (https://docs.hybridcloudworks.com/apps/cloud-crawler/deploy-to-azure/);
-# no agent session runs it. Pattern: the Cloud Assessor App's appliance-azure root.
+# the plan (https://docs.hybridcloudworks.com/apps/cloud-crawler/deploy-to-azure/).
+# Pattern: the Cloud Assessor App's appliance-azure root.
 terraform {
   # 1.11 for the tests: tests/hosted_run.tftest.hcl uses `override_during = plan`.
   required_version = ">= 1.11.0"
@@ -69,9 +70,12 @@ locals {
   appliance_app_name = "ca-cc-appliance-${local.suffix}-01"
   azure_mcp_app_name = "ca-cc-azmcp-${local.suffix}-01"
 
-  # An app with internal ingress is named <app>.internal.<the environment's domain>. Worked out here because an app
-  # cannot read its own address while it is being created.
-  appliance_internal_fqdn = "${local.appliance_app_name}.internal.${azurerm_container_app_environment.app.default_domain}"
+  # Open to the listed addresses, or to nobody outside the environment (ADR 0009).
+  appliance_external = length(var.appliance_allowed_ip_ranges) > 0
+
+  # An app is named <app>.<the environment's domain>, with ".internal" in between while its ingress is internal. Worked
+  # out here because an app cannot read its own address while it is being created.
+  appliance_fqdn = "${local.appliance_app_name}${local.appliance_external ? "" : ".internal"}.${azurerm_container_app_environment.app.default_domain}"
 
   # The settings of the hosted connection (ADR 0008, decision 3.2), exactly the names config.py reads. None is a
   # secret. The appliance is given no AZURE_* variable at all (decision 2.5).
@@ -80,7 +84,7 @@ locals {
     CC_AUTH_MODE                = "entra"
     CC_ENTRA_TENANT_ID          = var.tenant_id
     CC_ENTRA_AUDIENCE           = local.appliance_auth_audience
-    CC_ALLOWED_HOSTS            = local.appliance_internal_fqdn
+    CC_ALLOWED_HOSTS            = local.appliance_fqdn
     CC_AZMCP_MODE               = "http"
     CC_AZMCP_URL                = "https://${azurerm_container_app.azure_mcp.ingress[0].fqdn}/"
     CC_AZMCP_AUTH               = "managed-identity"
@@ -126,7 +130,8 @@ resource "azurerm_log_analytics_workspace" "app" {
   tags                = local.tags
 }
 
-# Consumption environment: no virtual network and no workload profile. It holds the two apps below and nothing else,
+# Consumption environment: no virtual network, and only the pay-per-use profile Azure adds by itself. It is written out
+# because Terraform would otherwise try to take it away again at every later change. It holds the two apps below and nothing else,
 # which is what makes "internal ingress" mean "only the other app can call this one".
 resource "azurerm_container_app_environment" "app" {
   name                       = "cae-cc-appliance-${local.suffix}-01"
@@ -134,6 +139,11 @@ resource "azurerm_container_app_environment" "app" {
   resource_group_name        = azurerm_resource_group.app.name
   log_analytics_workspace_id = azurerm_log_analytics_workspace.app.id
   tags                       = local.tags
+
+  workload_profile {
+    name                  = "Consumption"
+    workload_profile_type = "Consumption"
+  }
 }
 
 # The identity that reads Azure. Attached to the Azure MCP app only.
@@ -169,6 +179,7 @@ resource "azurerm_container_app" "azure_mcp" {
   container_app_environment_id = azurerm_container_app_environment.app.id
   resource_group_name          = azurerm_resource_group.app.name
   revision_mode                = "Single"
+  workload_profile_name        = "Consumption"
   tags                         = local.tags
 
   lifecycle {
@@ -245,14 +256,14 @@ resource "azurerm_container_app" "appliance" {
   container_app_environment_id = azurerm_container_app_environment.app.id
   resource_group_name          = azurerm_resource_group.app.name
   revision_mode                = "Single"
+  workload_profile_name        = "Consumption"
   tags                         = local.tags
 
   lifecycle {
-    # Publishing the appliance outside its environment is a later decision with its own record (ADR 0008, decision
-    # 1.5). Until that record exists the plan refuses it, whatever else is set.
+    # An open appliance nobody can sign in to is a mistake, not a setting (ADR 0009).
     precondition {
-      condition     = !var.appliance_external_enabled
-      error_message = "Refusing to plan an appliance that is reachable from outside its environment. ADR 0008 (decision 1.5) keeps the appliance internal until a later decision record covers its callers and its sign-in. Leave appliance_external_enabled = false."
+      condition     = !local.appliance_external || !local.create_sign_in || length(var.sign_in_user_object_ids) > 0
+      error_message = "appliance_allowed_ip_ranges opens the appliance, but sign_in_user_object_ids names nobody who may sign in. List at least one person."
     }
   }
 
@@ -262,10 +273,20 @@ resource "azurerm_container_app" "appliance" {
   }
 
   ingress {
-    external_enabled           = var.appliance_external_enabled
+    external_enabled           = local.appliance_external
     allow_insecure_connections = false
     target_port                = 8080
     transport                  = "http"
+    # With an Allow rule present, Container Apps refuses every address that matches none.
+    dynamic "ip_security_restriction" {
+      for_each = var.appliance_allowed_ip_ranges
+      content {
+        name             = "allow-${ip_security_restriction.key + 1}"
+        description      = "Listed in appliance_allowed_ip_ranges (ADR 0009)."
+        action           = "Allow"
+        ip_address_range = ip_security_restriction.value
+      }
+    }
     traffic_weight {
       latest_revision = true
       percentage      = 100

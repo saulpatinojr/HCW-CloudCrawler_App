@@ -23,7 +23,7 @@ evidence, never written by a model.
 
 > [!IMPORTANT]
 > **Not production.** This is version 0.2.1, the first implementation slice. The image is
-> published and one development deployment has run on Azure (2026-12-26), but nobody outside it can reach it yet and the
+> published and one development deployment has run on Azure (2026-12-26), reachable from listed addresses only, and the
 > ledger is kept in memory only
 > ("What is built today" below and [VALIDATION.md](VALIDATION.md) say exactly what has and has not been exercised).
 
@@ -220,8 +220,9 @@ identity, and the real Azure MCP Server 3.0.0 answers it over HTTP on this compu
 `tools/list` only). On 2026-12-26 the published image ran in one
 development deployment on Azure
 ([Deploy to Azure](https://docs.hybridcloudworks.com/apps/cloud-crawler/deploy-to-azure/)) and read the subscription
-with a real managed identity. It has **not** been tried by a signed-in person calling the deployed appliance: nothing
-outside its Azure environment can reach it yet. [VALIDATION.md](VALIDATION.md) has the detail.
+with a real managed identity. The same day it was opened to one listed address and
+used by a signed-in person ("Use a deployment from your computer" in
+[infrastructure/README.md](infrastructure/README.md)). [VALIDATION.md](VALIDATION.md) has the detail.
 
 **How it signs in, and what it holds.** A managed identity is an identity Azure gives to a running resource, with no
 password or key that anyone holds. When a run starts, the appliance asks its own container's identity endpoint (a
