@@ -105,10 +105,10 @@ each with its own user-assigned managed identity.
 | Piece | State today |
 | --- | --- |
 | The hosted connection (`CC_AZMCP_MODE=http`) | Built, **off by default**. Tested against a fake server and a fake identity, and against the real 3.0.0 server on `127.0.0.1`. Run once on Azure with a real managed identity (2026-12-26). |
-| The image release (`publish-images.yml`) | Built and switched on. `v0.2.1` was the first published image; `v0.3.0` is the newest (both 2026-12-26). |
-| The deployment code (`infrastructure/terraform/appliance-azure/`) | Built: two container apps, two managed identities and the read-only access the connection needs. Applied to one development environment, which was updated to 0.3.0 the same day (2026-12-26); CI tests it with mocked providers. |
-| The web page (`/`) | Built, and in use on the development deployment since 0.3.0 (2026-12-26): the owner signed in with the real Microsoft Entra and said it works. Only Microsoft Edge has been tested. What was added after 0.3.0 (rules of every kind, uploads, history, reports, settings) has only been used in a browser with made-up data. |
-| Keeping the records across a restart (a file, or Azure Storage) and reading Azure on a timer | Built, both off by default. Tested against stand-ins; not yet used on a deployment. |
+| The image release (`publish-images.yml`) | Built and switched on. `v0.2.1` was the first published image; `v0.4.0` is the newest (2026-12-27). |
+| The deployment code (`infrastructure/terraform/appliance-azure/`) | Built: two container apps, two managed identities and the read-only access the connection needs. Applied to one development environment, which runs 0.4.0 since 2026-12-27; CI tests it with mocked providers. |
+| The web page (`/`) | Built, and in use on the development deployment since 0.3.0 (2026-12-26): the owner signed in with the real Microsoft Entra and said it works. Only Microsoft Edge has been tested. What 0.4.0 added (rules of every kind, uploads, history, reports, settings) is deployed there since 2026-12-27, but has only been used in a browser with made-up data. |
+| Keeping the records across a restart (a file, or Azure Storage) and reading Azure on a timer | Built, both off by default. Both are on in the development deployment since 2026-12-27: it read Azure by itself, and what it had read was still there after a restart. A decision surviving a restart there has not been tried. |
 | On-behalf-of, live collectors beyond the standard sequence, the `cost-ceiling` detector | Not yet. |
 
 ## Detectors
@@ -843,7 +843,7 @@ Hub (a public registry of images) as `docker.io/hybridcloudworks/img-cc-applianc
 ([ADR 0008](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0008-hosted-run-on-container-apps-with-azure-mcp-over-http/), decision 5).
 
 > **Status: in use.** The first image, `v0.2.1`, was published on 2026-12-26 after a green dry run, and publishing is
-> switched on. The newest is `v0.3.0`, published the same day. The tests check the files as text and run the scripts against stand-ins.
+> switched on. The newest is `v0.4.0`, published on 2026-12-27. The tests check the files as text and run the scripts against stand-ins.
 
 **What starts it, and what each start does.**
 
