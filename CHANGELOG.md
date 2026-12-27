@@ -11,6 +11,12 @@ once, merge one before rebasing the next.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-27
+
+Release 0.4.1 of the App edition and of the engine `cloud-crawler-core`: fixes only. A name can no longer run as a
+formula in a downloaded spreadsheet on a computer that separates lists with semicolons, and removing a deployment and
+listing what was read work as they should.
+
 ### Fixed
 
 - Removing a deployment no longer lets two deletions touch the same app registration at once. Microsoft Entra refused one
@@ -23,7 +29,8 @@ once, merge one before rebasing the next.
   formula on a computer whose list separator is a semicolon (seen in Excel). There a spreadsheet starts a new cell
   after every semicolon or line break inside a name, and only the start of a whole cell was guarded. Text that would
   start a formula now gets an apostrophe in front in those places too, and after a tab. The engine writes
-  `findings.csv`, so the AddOn gets this with the next release.
+  `findings.csv`, so the AddOn
+  gets this when it adopts this release.
 
 ## [0.4.0] - 2026-12-27
 
