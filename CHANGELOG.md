@@ -11,6 +11,11 @@ once, merge one before rebasing the next.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
+Release 0.3.0 of the App edition and of the engine `cloud-crawler-core`. The appliance gets a web page and can be opened
+to its owner's own address, and the engine no longer takes what nobody read for "nothing found".
+
 ### Added
 
 - **A web page.** Open the appliance's address in a browser to read the subscription, see what Azure said, make
