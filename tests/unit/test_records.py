@@ -33,10 +33,19 @@ from cloud_crawler_appliance.api import create_app
 from cloud_crawler_appliance.config import Settings
 from cloud_crawler_appliance.mcp_host.identity import ManagedIdentityTokens
 from cloud_crawler_appliance.mcp_server import build_mcp_server, evaluate
-from cloud_crawler_appliance.records import BlobRecords, FileRecords, Records, RecordsError, merged, store_for
+from cloud_crawler_appliance.records import BlobRecords, FileRecords, Records, RecordsError, store_for
 from cloud_crawler_appliance.security import logging as logs
 
 URL = "https://hcwsamplest01.blob.core.windows.net/records/ledger.json"
+TABLES = ("decisions", "evidence", "findings", "contradictions", "proposals", "approvals", "evaluations")
+
+
+def merged(*sides: dict) -> tuple[dict, int]:
+    """`records.merged` for what a test names; the other tables are empty."""
+    result, overruled = module.merged(*({**{name: {} for name in TABLES}, **side} for side in sides))
+    return {name: table for name, table in result.items() if table or name in sides[0]}, overruled
+
+
 ACTOR = "00000000-0000-0000-0000-000000000012"
 SUBSCRIPTION = "00000000-0000-0000-0000-000000000001"
 
@@ -560,7 +569,8 @@ def test_both_copies_checking_the_same_decision_never_stops_the_saving(places, d
 
 def test_a_persons_answer_counts_for_more_than_a_check_in_the_other_copy():
     def proposal(status: str, by: str = "") -> dict:
-        return {"proposalId": "p", "decisionId": "d", "kind": "k", "claimIds": ["c"], "status": status, "by": by}
+        return {"proposalId": "p", "decisionId": "d", "kind": "k", "claimIds": ["c"], "status": status, "by": by,
+                "evidenceIds": []}  # fmt: skip
 
     def both(mine: dict, theirs: dict) -> tuple[dict, dict, int]:
         def side(record: dict, answer: str) -> dict:
@@ -585,7 +595,8 @@ def test_a_persons_answer_counts_for_more_than_a_check_in_the_other_copy():
 
 def test_of_two_states_of_a_contradiction_closed_counts_and_then_the_later_check():
     def state(seen: int, closed: int | None = None) -> dict:
-        return {"claimId": "c", "resourceId": "r", "lastSeenAt": f"2026-12-26T0{seen}:00:00Z", "resolvedAt": closed}
+        about = {"claimId": "c", "decisionId": "d", "resourceId": "r", "observed": {}, "evidenceIds": []}
+        return {**about, "lastSeenAt": f"2026-12-26T0{seen}:00:00Z", "resolvedAt": closed}
 
     def both(mine: dict, theirs: dict) -> dict:
         return merged({"contradictions": {"x": state(1)}}, *({"contradictions": {"x": s}} for s in (mine, theirs)))[0][
@@ -594,6 +605,82 @@ def test_of_two_states_of_a_contradiction_closed_counts_and_then_the_later_check
 
     assert both(state(3), state(2)) == both(state(2), state(3)) == state(3)
     assert both(state(3), state(1, 2)) == both(state(1, 2), state(3)) == state(1, 2)
+
+
+def tool_calls(ledger: InMemoryLedger, *calls: tuple[str, dict]) -> None:
+    async def run() -> None:
+        async with Client(build_mcp_server(ledger)) as client:
+            for name, arguments in calls:
+                answer = await client.call_tool(name, arguments)
+                assert not answer.is_error, answer.content
+
+    asyncio.run(run())
+
+
+def copies(ledger: InMemoryLedger, *calls: tuple[str, dict]) -> dict:
+    """What a copy of the appliance that starts from `ledger` holds after these calls."""
+    copy = InMemoryLedger()
+    copy.load(ledger.dump())
+    tool_calls(copy, *calls)
+    return copy.dump()
+
+
+def replacing(decision, *, accepted: bool) -> tuple[InMemoryLedger, str, str]:
+    """An old decision, and a draft that replaces it."""
+    ledger = InMemoryLedger()
+    old, new = decision("old"), decision("new")
+    ledger.add_decision(old)
+    ledger.add_decision(new.model_copy(update={"supersedes": [old.decisionId]}))
+    if accepted:
+        tool_calls(ledger, ("adr_accept", {"decisionId": old.decisionId, "actorId": ACTOR}))
+    return ledger, old.decisionId, new.decisionId
+
+
+def test_a_decision_is_never_left_replaced_by_one_that_was_thrown_away(decision, sample_export):
+    ledger, old, new = replacing(decision, accepted=True)
+    add_export(ledger, sample_export)
+    evaluate(ledger, ledger.get_decision(old))
+    assert ledger.open_contradictions(old) and ledger.open_proposals(old)
+    thrown_away = copies(ledger, ("adr_retire", {"decisionId": new, "actorId": ACTOR}))
+    accepted = copies(ledger, ("adr_accept", {"decisionId": new, "actorId": ACTOR}))
+    result, overruled = module.merged(ledger.dump(), accepted, thrown_away)
+    after = InMemoryLedger()
+    after.load(result)
+    assert overruled == 1 and after.get_decision(new).status == "rejected"
+    assert after.get_decision(old).status == "accepted" and after.get_decision(old).supersededBy is None
+    assert after.open_contradictions(old) == ledger.open_contradictions(old)
+    assert after.open_proposals(old) == ledger.open_proposals(old)
+
+
+def test_of_an_old_and_a_new_decision_accepted_in_two_copies_the_new_one_counts(decision):
+    ledger, old, new = replacing(decision, accepted=False)
+    sides = [copies(ledger, ("adr_accept", {"decisionId": key, "actorId": ACTOR})) for key in (old, new)]
+    for mine, theirs in (sides, sides[::-1]):
+        result = module.merged(ledger.dump(), mine, theirs)[0]["decisions"]
+        assert result[new]["status"] == "accepted"
+        assert (result[old]["status"], result[old]["supersededBy"]) == ("superseded", new)
+
+
+def test_nothing_stays_open_about_a_decision_that_the_other_copy_took_out_of_use(decision, sample_export):
+    ledger, old, _ = replacing(decision, accepted=True)
+    add_export(ledger, sample_export)
+    retired = copies(ledger, ("adr_retire", {"decisionId": old, "actorId": ACTOR}))
+    checked = copies(ledger, ("drift_evaluate", {"decisionId": old}))
+    after = InMemoryLedger()
+    after.load(module.merged(ledger.dump(), checked, retired)[0])
+    assert after.get_decision(old).status == "deprecated" and after.contradictions and after.proposals
+    assert after.open_contradictions() == [] and after.open_proposals() == []
+
+
+def test_evidence_that_one_copy_dropped_stays_when_the_other_judged_on_it(decision, sample_export):
+    ledger, old, _ = replacing(decision, accepted=True)
+    evidence = add_export(ledger, sample_export)
+    checked = copies(ledger, ("drift_evaluate", {"decisionId": old}))
+    dropped = ledger.dump()
+    del dropped["evidence"][evidence]
+    for mine, theirs in ((checked, dropped), (dropped, checked)):
+        assert evidence in module.merged(ledger.dump(), mine, theirs)[0]["evidence"]
+    assert evidence not in module.merged(ledger.dump(), dropped, ledger.dump())[0]["evidence"], "nothing cites it"
 
 
 def test_a_write_whose_answer_was_lost_is_recognised_as_its_own(blob, blob_store, decision):

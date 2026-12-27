@@ -173,8 +173,9 @@ def test_a_result_nested_too_deeply_to_store_is_a_fixed_code_and_the_run_goes_on
             return await collect(host, ledger, subscription_id=SUBSCRIPTION, now=NOW)
 
     run = asyncio.run(run())
-    assert [s.tool for s in run.sources if s.status == "tool_error"] == ["group_list", "group_resource_list"]
-    assert run.errors == ["tool_error"] * 2
+    refused = [(s.tool, s.status) for s in run.sources if s.status != "ok"]
+    assert refused == [("group_list", "too_large"), ("group_resource_list", "tool_error")]
+    assert run.errors == ["too_large", "tool_error"]
     assert len(ledger.evidence) == 8 and run.summary["evidence"] == 8
 
 

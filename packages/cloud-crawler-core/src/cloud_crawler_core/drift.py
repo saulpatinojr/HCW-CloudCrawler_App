@@ -10,12 +10,13 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import UTC, datetime
+from typing import NamedTuple
 
 from cloud_crawler_core.detectors import get_detector
 from cloud_crawler_core.detectors.azure_observations import current_records, cut_short
 from cloud_crawler_core.detectors.base import Detector, EvidenceDetector, tag_of
 from cloud_crawler_core.ids import new_id
-from cloud_crawler_core.ingest import RESOURCE_KINDS, listed_resources_of, resources_of
+from cloud_crawler_core.ingest import RESOURCE_KINDS, listed_resources_of, observations_of, resources_of
 from cloud_crawler_core.models import (
     SEVERITY_WEIGHTS,
     Claim,
@@ -34,7 +35,7 @@ from cloud_crawler_core.models import (
     ReviewProposal,
     Verdict,
 )
-from cloud_crawler_core.normalize.azure_mcp import GROUP_RESOURCE_LIST
+from cloud_crawler_core.normalize.azure_mcp import GROUP_LIST, GROUP_RESOURCE_LIST
 
 DEFAULT_REQUIREMENT = EvidenceRequirement(claimId="", requiredClasses=[EvidenceClass.OBSERVED, EvidenceClass.IMPORTED])
 
@@ -72,9 +73,11 @@ def _scope_state(decision: DecisionRecord, resource: NormalizedResource) -> bool
     return True
 
 
-def _in_subscriptions(decision: DecisionRecord, subscription_id: str | None) -> bool:
-    wanted = {s.lower() for s in decision.scope.subscriptionIds}
-    return not wanted or (subscription_id or "").lower() in wanted
+def _wanted(decision: DecisionRecord, claim: Claim) -> set[str]:
+    """The subscriptions the claim is about. None when neither it nor the decision names one: it is about all."""
+    scope = {s.lower() for s in decision.scope.subscriptionIds}
+    selector = {s.lower() for s in claim.selector.subscriptionIds}
+    return scope & selector if scope and selector else scope or selector
 
 
 def _rank(evidence: Evidence) -> int:
@@ -90,27 +93,64 @@ def _top_level(resource_id: str) -> str | None:
     return "/".join(parts[:9]) if parts.count("providers") == 1 and parts[5:6] == ["providers"] else None
 
 
-def _whole_lists(records: list[Evidence]) -> dict[str, tuple[datetime, set[str]]]:
-    """For each subscription whose resources were listed to the end: when, and the ids that were there."""
-    return {
-        record.subject.subscriptionId.lower(): (record.retrievedAt, {row.id for row in listed_resources_of(record)})
-        for record in sorted(records, key=lambda e: e.retrievedAt)
-        if record.subject.subscriptionId and not cut_short(record)
-    }
+class _WholeList(NamedTuple):
+    at: datetime
+    ids: set[str]
+    groups: set[str]  # the resource groups the reading saw
 
 
-def _gone(row: NormalizedResource, record: Evidence, lists: dict[str, tuple[datetime, set[str]]]) -> bool:
-    """Was the resource deleted since this record was handed in? A later, whole list of its subscription says so."""
-    listed_at, there = lists.get(row.subscriptionId or "", (None, set()))
+def _whole_lists(lists: list[Evidence], evidence: list[Evidence]) -> dict[str, _WholeList]:
+    """For each subscription whose resources a collection run listed to the end: what it saw. Azure's own answer is for
+    one resource group, so one handed in by hand is never the whole list."""
+    whole: dict[str, _WholeList] = {}
+    for record in sorted(lists, key=lambda e: e.retrievedAt):
+        by_group = "resource-group" in record.provenance.parametersRedacted
+        if not record.subject.subscriptionId or not record.collectionRunId or by_group or cut_short(record):
+            continue
+        rows = listed_resources_of(record)
+        groups = {(row.resourceGroup or "").lower() for row in rows}
+        for other in evidence:  # a group with nothing in it is in the run's list of groups only
+            parsed = observations_of(other) if other.collectionRunId == record.collectionRunId else None
+            if parsed is not None and parsed[0] == GROUP_LIST:
+                groups |= {str(row.get("name") or "").lower() for row in parsed[1]}
+        whole[record.subject.subscriptionId.lower()] = _WholeList(record.retrievedAt, {r.id for r in rows}, groups)
+    return whole
+
+
+def _gone(row: NormalizedResource, record: Evidence, lists: dict[str, _WholeList]) -> bool:
+    """Was the resource deleted since this record was handed in? A later, whole list of its subscription says so, as
+    long as the reading saw its resource group: one it did not see may be gone, or closed to whoever read."""
+    later = lists.get(row.subscriptionId or "")
     top = _top_level(row.id)
-    return listed_at is not None and listed_at > record.retrievedAt and top is not None and top not in there
+    return (
+        later is not None
+        and later.at > record.retrievedAt
+        and (row.resourceGroup or "").lower() in later.groups
+        and top is not None
+        and top not in later.ids
+    )
+
+
+def _in_part(record: Evidence, wanted: set[str], whole: dict[str, _WholeList]) -> bool:
+    """Does this record hold only a part of what the claim is about, with no whole list to make up for the rest?"""
+    if record.provenance.tool == GROUP_RESOURCE_LIST:
+        about = {(record.subject.subscriptionId or "").lower()}
+    elif record.kind is EvidenceKind.ARG_EXPORT and cut_short(record):
+        about = {(record.subject.subscriptionId or "").lower(), *(r.subscriptionId or "" for r in resources_of(record))}
+    else:
+        return False
+    if len(about) > 1 or "" in about:  # it was asked about more than one: what is missing can be of any of them
+        return not wanted or not wanted <= whole.keys()
+    if wanted and not about & wanted:
+        return False
+    later = whole.get(next(iter(about)))
+    listed_since = record.kind is not EvidenceKind.ARG_EXPORT and cut_short(record)
+    return later is None or (listed_since and later.at < record.retrievedAt)
 
 
 def _unread(decision: DecisionRecord, claim: Claim, usable: list[Evidence]) -> bool:
     """Is there a subscription the claim is about whose resources nothing in hand describes?"""
-    wanted = {s.lower() for s in decision.scope.subscriptionIds}
-    if claim.selector.subscriptionIds:
-        wanted &= {s.lower() for s in claim.selector.subscriptionIds}
+    wanted = _wanted(decision, claim)
     for record in usable:
         if record.kind in RESOURCE_KINDS or record.provenance.tool == GROUP_RESOURCE_LIST:
             wanted.discard((record.subject.subscriptionId or "").lower())
@@ -151,7 +191,7 @@ def evaluate_decision(
         resources: dict[str, tuple[int, NormalizedResource, str]] = {}  # id -> (rank, row, the record it came from)
         undecided: dict[str, tuple[int, NormalizedResource, str]] = {}
         usable_lists = [e for e in lists if _usable(e, requirement, now)]
-        whole = _whole_lists(usable_lists)
+        whole = _whole_lists(usable_lists, usable)
         out_of_scope: set[str] = set()  # ids an observed record put out of scope
         for record in usable:
             rank = _rank(record)
@@ -178,18 +218,9 @@ def evaluate_decision(
         # says so, which is how a resource missing from an uploaded export shows up as not known instead of not at all.
         listed: dict[str, tuple[NormalizedResource, str]] = {}
         settings_unread: dict[str, tuple[NormalizedResource, str]] = {}
-        # Part of a subscription is missing: its list was cut short, or an export was and no whole list makes up for it.
-        incomplete = any(
-            cut_short(e) and _in_subscriptions(decision, e.subject.subscriptionId)
-            for e in [
-                *usable_lists,
-                *(
-                    e
-                    for e in usable
-                    if e.kind is EvidenceKind.ARG_EXPORT and (e.subject.subscriptionId or "").lower() not in whole
-                ),
-            ]
-        )
+        wanted = _wanted(decision, claim)
+        exports = [e for e in usable if e.kind is EvidenceKind.ARG_EXPORT]
+        incomplete = any(_in_part(e, wanted, whole) for e in [*usable_lists, *exports])
         for record in usable_lists:
             for row in listed_resources_of(record):
                 held = resources.get(row.id) or undecided.get(row.id)
@@ -237,7 +268,7 @@ def evaluate_decision(
                 [finding] if finding else detector.evaluate(claim, [row], evidence_ids=[evidence_id], now=now)
             )
         if incomplete:
-            findings.append(_unanswered(claim, detector, "the list of resources was cut short", now))
+            findings.append(_unanswered(claim, detector, "the list of resources is not complete", now))
         elif _unread(decision, claim, usable):
             findings.append(_unanswered(claim, detector, "not every subscription in scope was read", now))
     contradictions = _contradictions(findings, now)

@@ -97,3 +97,23 @@ def test_row_limit_and_shape_errors_propagate():
 def test_confidence_table_defaults():
     assert confidence_for(EvidenceClass.DERIVED, SourceType.HUMAN, authenticated=True) == (0.60, timedelta(hours=24))
     assert confidence_for(EvidenceClass.DECLARED, SourceType.HUMAN, authenticated=False)[0] == UNAUTHENTICATED_CAP
+
+
+@pytest.mark.parametrize("kind", [EvidenceKind.CUSTOM, EvidenceKind.COST_EXPORT, EvidenceKind.AZURE_MCP_RESULT])
+def test_what_is_nested_too_deeply_to_be_written_down_is_refused(kind, now):
+    """One such record would stop every later save of the ledger."""
+    payload: dict = {}
+    for _ in range(300):
+        payload = {"a": payload}
+    observed = kind is EvidenceKind.AZURE_MCP_RESULT
+    with pytest.raises(IngestionError, match="nested deeper") as refused:
+        ingest(
+            kind=kind,
+            evidence_class=EvidenceClass.OBSERVED if observed else EvidenceClass.IMPORTED,
+            payload=payload,
+            subject=Subject(scope=ScopeKind.SUBSCRIPTION),
+            provenance=SourceProvenance(sourceType=SourceType.UPLOAD, tool="some_tool" if observed else None),
+            authenticated=False,
+            now=now,
+        )
+    assert refused.value.code == "too_large"

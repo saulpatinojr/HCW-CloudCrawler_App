@@ -85,6 +85,7 @@ def create_app(
         max_rows=settings.max_rows,
         host=host,
         observed_ttl=timedelta(hours=settings.evidence_ttl_hours),
+        partly_read=settings.partly_read_subscription_ids,
         auth=AuthPolicy(required=entra, human_scope=settings.entra_human_scope),
         records=records,
         reading=reading,

@@ -433,6 +433,7 @@ def build_mcp_server(
     max_rows: int = 5_000,
     host: AzureMcpHost | None = None,
     observed_ttl: timedelta | None = None,
+    partly_read: tuple[str, ...] = (),
     auth: AuthPolicy | None = None,
     records: Records | None = None,
     reading: asyncio.Lock | None = None,
@@ -1054,6 +1055,7 @@ def build_mcp_server(
                         actor_hash=actor,
                         max_rows=max_rows,
                         observed_ttl=observed_ttl,
+                        partly_read=partly_read,
                     )
             except HostError as exc:
                 # The run could not start. Nothing was written: no evidence, no run, no finding. The answer is the

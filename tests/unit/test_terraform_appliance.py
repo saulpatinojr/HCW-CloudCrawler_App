@@ -138,6 +138,7 @@ def test_the_appliance_receives_only_settings_that_config_reads_and_no_azure_var
         "CC_AZMCP_IDENTITY_CLIENT_ID",
         "CC_WEB_CLIENT_ID",
         "CC_WEB_SUBSCRIPTION_IDS",
+        "CC_PARTLY_READ_SUBSCRIPTION_IDS",
         "CC_READ_EVERY_HOURS",
         "CC_RECORDS_BLOB_URL",
         "CC_RECORDS_IDENTITY_CLIENT_ID",

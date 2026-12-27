@@ -303,8 +303,8 @@ reached Azure, a registry or a workflow from the session.
   joins its cluster) and says only what the document says: private endpoints (a separate resource), data sources, other providers, the `terraform show -json` form of a
   state and resources managed in another state are not read, and the plan route describes what Terraform would build. See
   "Terraform state and plan" in `docs/known-limitations.md`.
-- Ten detectors (the wave-one set and the three Azure observation detectors) and fourteen tools (fifteen with a
-  host); the ledger is in memory and not partitioned by tenant or session yet. The `cost-ceiling` detector and
+- Fifteen detectors and eighteen tools (nineteen with a host); the ledger is in memory unless a place to keep it is
+  set, and is not partitioned by tenant or session. The `cost-ceiling` detector and
   `cost_estimate_attach` are not in this slice.
 - The Azure MCP host can call a hosted server over HTTP under a managed identity (`CC_AZMCP_MODE=http`, ADR 0008),
   but that route has **never met real Azure**: no token was asked from a real managed identity, no token was accepted
@@ -1056,9 +1056,54 @@ Run on the owner's Windows 11 computer with made-up data only. Nothing was deplo
 | Two subscriptions, one of which cannot be read | The page names what did not come back; the rules that needed it are not shown as holding |
 | Independent review of the change (reading only, by a separate AI agent) | No way around the sign-in found. It found 13 faults, mostly verdicts that could be wrong or stale; 12 are fixed with this change, the other is below |
 
-**Not verified:** a sign-in to the page with the real Microsoft Entra; the page on a deployment; `terraform apply` of the
-new redirect address and settings; browsers other than Edge.
+**Not verified by this run:** a sign-in to the page with the real Microsoft Entra; the page on a deployment; `terraform apply`
+of the new redirect address and settings; browsers other than Edge. The first three were done later the same day: see
+"Ran for release 0.3.0 on the deployment" below.
 
 **Known limits:** a reason typed into a review is lost when the sign-in runs out before it is sent. A decision that is
 still broken after its review was answered opens a new review at the next check. The page is served from memory like the
 ledger: a restart empties what it shows.
+
+## Ran for release 0.3.0 on the deployment (2026-12-26)
+
+The release was published and the owner's development deployment was updated to it. No real identifier, address or host
+name is recorded here.
+
+| What | Result |
+| --- | --- |
+| Release [`v0.3.0`](https://github.com/saulpatinojr/HCW-CloudCrawler_App/releases/tag/v0.3.0) | [`publish-core.yml`](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/runs/52059307546) and [`publish-images.yml`](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/runs/52059307538) succeeded on the tag |
+| The image | `docker.io/hybridcloudworks/img-cc-appliance-app@sha256:97baa7c0708d445ca9fe886b1a39e439416afe5c30865600ab2f04c8051bc7a7` |
+| `terraform apply` | `0 added, 2 changed, 0 destroyed`, the page's redirect address and settings included |
+| `/api/health` | Version 0.3.0, `auth: entra`, `azureConnectivity: http-managed-identity` |
+| Without a sign-in | The page's files 200; `/api/page` and `/mcp` 401 |
+| The page in Microsoft Edge | Loaded with no message in the browser's console, and reached Microsoft's sign-in screen with no `AADSTS` error (Microsoft Entra's error codes) |
+| `scripts/cloud_crawler.py read` | 18 readings, 0 errors: 6 resource groups, 7 recommendations, 0 retirements, 4 policies, 1 subscription |
+| A person signing in to the page | **The owner's statement, not something observed here:** the owner signed in to the live page with the real Microsoft Entra and said it works. Nothing more specific was reported |
+
+**Not verified:** making a decision or answering a review on the live page (nobody reported trying it); browsers other than
+Edge (which one the owner used is not known); the same run with Reader removed; a person who is not listed being refused a token; `cleanup.ps1` actually removing a
+deployment.
+
+## Ran for the fuller web page, the kept records and the timed reading (2026-12-26)
+
+Run on the owner's Windows 11 computer with made-up data and stand-ins only. Nothing was deployed or released, and none of
+it has read real Azure.
+
+| What | Result |
+| --- | --- |
+| Tests, in groups at the same time, coverage combined | 3,365 passed, 103 skipped, 76 failed; coverage 99% (floor 96%) |
+| The 76 failures | The same as before the change: `test_publish_images.py` and `test_check_versions.py` need a Linux `bash` that this computer does not have |
+| `ruff check`, `ruff format --check`, `check-lockfiles.sh`, `check-docs-governance.py` | Clean |
+| `pytest tests/contract -m azmcp` | 3 passed with the real Azure MCP Server 3.0.0, no Azure sign-in |
+| `terraform fmt`, `validate`, `test` | Clean, valid, 29 passed (mocked providers) |
+| The container image, built and started with 1 GB of memory | `/api/health` and the page answered; a decision saved to a file was still there after a restart |
+| The page in Microsoft Edge, sign-in replaced by a stand-in, desktop and phone size, light and dark | Every screen walked through; no message in the browser's console and no sideways scrolling |
+| Memory while saving records | At 32 MB of records, 350 MB of the container's 1 GB; at 64 MB, 609 MB. Hence the 32 MB limit |
+| Independent reviews (reading only, by separate AI agents) | Three rounds. The first two found 12 faults in the page and 8 in how the records are kept; a second look at the fixes found 8 more, one of which could hide a broken rule from someone whose reader sees only some resource groups. All 28 are fixed with this change, each with a test where one was possible |
+
+**Not verified:** any of the new parts on a deployment; keeping records in real Azure Storage under the managed
+identity; a timed read of real Azure; how long the longer read takes on a large subscription; browsers other than Edge.
+
+**Known limits:** with Reader on some resource groups only, no rule about that subscription is ever shown as fully checked.
+Azure's own list carries no settings, so rules about settings need an uploaded inventory, and count only
+until it expires. The records are one file read and written whole, so this suits one team, not many.

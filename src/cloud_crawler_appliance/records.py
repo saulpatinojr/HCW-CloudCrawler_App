@@ -33,7 +33,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import httpx2
-from cloud_crawler_core.ledger import InMemoryLedger
+from cloud_crawler_core.ledger import InMemoryLedger, contradiction_key
+from cloud_crawler_core.models import ContradictionResolution
 
 from cloud_crawler_appliance.config import Settings
 from cloud_crawler_appliance.mcp_host.errors import IDENTITY_UNAVAILABLE, HostError
@@ -253,12 +254,19 @@ def _both_changed(name: str, mine: dict[str, Any], theirs: dict[str, Any]) -> di
     return None
 
 
+IN_USE = ("draft", "proposed", "accepted")
+
+
 def _drop_asked_twice(result: dict[str, Any], theirs: dict[str, Any]) -> None:
     """Both copies found the same thing for the first time and each opened a record of its own. One is enough: this
     copy's goes."""
     evaluated = set(result.get("evaluatedProposals", ()))
     for name, is_open, what in (
-        ("contradictions", lambda r: not r["resolvedAt"], lambda r: (r["claimId"], r["resourceId"])),
+        (
+            "contradictions",
+            lambda r: not r["resolvedAt"],
+            lambda r: contradiction_key(r["claimId"], r["resourceId"], r["observed"]),
+        ),
         (
             "proposals",
             lambda r: r["status"] == "open" and r["proposalId"] in evaluated,
@@ -269,6 +277,51 @@ def _drop_asked_twice(result: dict[str, Any], theirs: dict[str, Any]) -> None:
         there = {what(record) for key, record in table.items() if key in theirs[name] and is_open(record)}
         for key in [k for k, r in table.items() if k not in theirs[name] and is_open(r) and what(r) in there]:
             del table[key]
+
+
+def _settle_replaced(result: dict[str, Any], theirs: dict[str, Any], overruled: set[str]) -> None:
+    """Accepting a decision changes two records, it and the one it replaces, and each was merged by itself. Neither may
+    be left replaced by a decision that is not in use, nor in use next to the one that replaced it."""
+    decisions = result["decisions"]
+    for key, decision in list(decisions.items()):
+        by = decision["supersededBy"]
+        if by in overruled and decisions[by]["status"] != "accepted" and key in theirs["decisions"]:
+            decisions[key] = theirs["decisions"][key]
+            for name in ("contradictions", "proposals"):  # what was closed with it is open again
+                result[name].update({k: r for k, r in theirs[name].items() if r["decisionId"] == key})
+    for decision in list(decisions.values()):
+        for key in decision["supersedes"] if decision["status"] == "accepted" else ():
+            if key in decisions and decisions[key]["status"] in IN_USE:
+                old = decisions[key]
+                closed = {"status": "superseded", "supersededBy": decision["decisionId"], "version": old["version"] + 1}
+                decisions[key] = {**old, **closed}
+
+
+def _close_what_is_not_in_use(result: dict[str, Any], now: str) -> None:
+    """A check in one copy may have opened something about a decision that a person took out of use in the other."""
+    unused = {key for key, decision in result["decisions"].items() if decision["status"] not in IN_USE}
+    for key, record in result["contradictions"].items():
+        if record["decisionId"] in unused and not record["resolvedAt"]:
+            closed = {"resolvedAt": now, "resolution": ContradictionResolution.DECISION_CHANGED.value}
+            result["contradictions"][key] = {**record, **closed}
+    for key, record in result["proposals"].items():
+        if record["decisionId"] in unused and record["status"] == "open":
+            result["proposals"][key] = {**record, "status": "expired"}
+
+
+def _put_back_what_is_cited(result: dict[str, Any], *places: dict[str, Any]) -> None:
+    """One copy dropped evidence that nothing cited there, while the other was judging on it."""
+    evidence = result["evidence"]
+    citing = [
+        *result["findings"].values(),
+        *result["proposals"].values(),
+        *(c for c in result["contradictions"].values() if not c["resolvedAt"]),
+    ]
+    for key in {key for record in citing for key in record["evidenceIds"]} - evidence.keys():
+        held = next((place["evidence"][key] for place in places if key in place["evidence"]), None)
+        if held is not None:
+            evidence[key] = held
+    result["evidence"] = dict(sorted(evidence.items()))
 
 
 def merged(base: dict[str, Any], mine: dict[str, Any], theirs: dict[str, Any]) -> tuple[dict[str, Any], int]:
@@ -307,6 +360,9 @@ def merged(base: dict[str, Any], mine: dict[str, Any], theirs: dict[str, Any]) -
         if answer["proposalId"] in overruled and key not in theirs["approvals"]:
             del result["approvals"][key]
     _drop_asked_twice(result, theirs)
+    _settle_replaced(result, theirs, overruled)
+    _close_what_is_not_in_use(result, datetime.now(UTC).isoformat())
+    _put_back_what_is_cited(result, mine, theirs, base)
     return result, len(overruled)
 
 

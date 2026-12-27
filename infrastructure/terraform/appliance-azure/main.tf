@@ -10,7 +10,8 @@
 # One replica each, and health probes. No virtual network, no database, no registry credential (both images are public).
 #
 # No secret is created, read or stored: no password or certificate on the app registration, no `secret` block on
-# either app, no sensitive output. The state holds identifiers only (client ids, object ids, resource ids).
+# either app, no sensitive output. The state holds identifiers (client ids, object ids, resource ids) and, with
+# keep_records, the storage account's keys, which are switched off and open nothing.
 #
 # Validated and tested in CI with mocked providers (no sign-in). `terraform apply` is the owner's step after reading
 # the plan (https://docs.hybridcloudworks.com/apps/cloud-crawler/deploy-to-azure/).
@@ -27,7 +28,8 @@ terraform {
 # The subscription the resources are created in comes from the environment variable ARM_SUBSCRIPTION_ID (the runbook
 # sets it), so no subscription id is written in a file.
 provider "azurerm" {
-  # The storage account has no keys (records.tf), so Terraform never asks for them, and it does not look inside.
+  # The storage account's keys are switched off (records.tf), so Terraform signs in instead, and it does not look inside.
+  # The provider still writes the keys Azure gives it into the state. They open nothing, but keep the state file private.
   storage_use_azuread = true
   features {
     storage {
@@ -67,6 +69,11 @@ locals {
 
   # Normalised once: Azure compares scopes without regard to letter case, and toset() does not.
   reader_scopes = toset([for s in var.reader_scopes : lower(s)])
+  # Azure lists the groups an identity may read as if there were no others, so the appliance is told where that is so.
+  partly_read = sort(setsubtract(
+    [for s in local.reader_scopes : split("/", s)[2]],
+    [for s in local.reader_scopes : split("/", s)[2] if length(split("/", s)) == 3],
+  ))
 
   # What follows `server start` in the Azure MCP container. The list is written once, in
   # src/cloud_crawler_appliance/mcp_host/contract.py (http_server_args); azure-mcp-args.json is its copy for
@@ -104,6 +111,9 @@ locals {
     # What the page and the timed reading read.
     (local.appliance_external && local.create_sign_in) || var.read_every_hours > 0 ? {
       CC_WEB_SUBSCRIPTION_IDS = join(" ", sort(distinct([for s in local.reader_scopes : split("/", s)[2]])))
+    } : {},
+    length(local.partly_read) > 0 ? {
+      CC_PARTLY_READ_SUBSCRIPTION_IDS = join(" ", local.partly_read)
     } : {},
     var.read_every_hours > 0 ? {
       CC_READ_EVERY_HOURS = tostring(var.read_every_hours)

@@ -7,6 +7,7 @@ the sequence continues; nothing is retried, nothing is written to Azure."""
 from __future__ import annotations
 
 import time
+from collections.abc import Collection
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -68,7 +69,10 @@ async def collect(
     max_rows: int = 5_000,
     now: datetime | None = None,
     observed_ttl: timedelta | None = None,
+    partly_read: Collection[str] = (),
 ) -> CollectionRun:
+    """`partly_read`: the subscriptions of which the identity may read some resource groups only. Azure then lists those
+    as if there were no others, so every answer about one of them is kept as cut short."""
     started = now or datetime.now(UTC)
     run_id = new_id("run")
     sources: list[RunSource] = []
@@ -92,6 +96,8 @@ async def collect(
             # Every tool in the sequence answers with rows. An answer none could be read from is reported as
             # a failure, never "ok, 0 rows": that would read as "Azure has nothing here".
             raise HostError("tool_error", f"{result.tool} gave a result that could not be read")
+        if subscription_id.lower() in partly_read:
+            record.payload["truncated"] = True
         ledger.add_evidence(record)
         rows = len(record.payload["rows"])
         evidence_count += 1

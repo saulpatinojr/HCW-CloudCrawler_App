@@ -123,3 +123,9 @@ def test_more_resources_than_the_limit_are_refused_not_cut(run):
     assert record is None and statuses(done) == ["too_many_rows"] and done.errors == ["too_many_rows"]
     done, record, _ = run(max_rows=14)
     assert len(record.payload["rows"]) == 14 and done.errors == []
+
+
+def test_of_a_subscription_that_may_be_read_in_part_no_answer_is_taken_for_the_whole(run):
+    done, record, _ = run(partly_read=(SUBSCRIPTION,))
+    assert done.errors == [] and record.payload["truncated"] is True and len(record.payload["rows"]) == 14
+    assert run(partly_read=("00000000-0000-0000-0000-000000000004",))[1].payload["truncated"] is False

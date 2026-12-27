@@ -65,6 +65,19 @@ def listed(*rows: dict[str, Any], hours: int = 0, cut: bool = False, subscriptio
     )
 
 
+def groups(*names: str, hours: int = 0) -> Evidence:
+    """The list of resource groups of the same collection run as `listed(hours=...)`."""
+    return listed().model_copy(
+        update={
+            "evidenceId": f"ev_groups_{hours}",
+            "payload": {"tool": "group_list", "rows": [{"name": name} for name in names]},
+            "provenance": SourceProvenance(sourceType=SourceType.AZURE_MCP, tool="group_list"),
+            "retrievedAt": NOW + timedelta(hours=hours),
+            "collectionRunId": f"run_{hours}",
+        }
+    )
+
+
 def uploaded(kind: EvidenceKind, payload: Any, *, hours: int = 0) -> Evidence:
     return ingest(
         kind=kind,
@@ -195,7 +208,7 @@ def test_a_list_that_was_cut_short_is_not_the_whole_answer():
     cut = listed(row("hcwsamplestprod01"), cut=True)
     result = judge("region-allowed", IN_CENTRAL, cut)
     assert verdicts(result) == {"hcwsamplestprod01": S, None: U} and result.summary.coverage == 0.5
-    assert "cut short" in result.findings[-1].unknownReason
+    assert "not complete" in result.findings[-1].unknownReason
     assert verdicts(judge("region-allowed", IN_CENTRAL, listed(cut=True))) == {None: U}
     # a rule about settings does not know it either, and there may be more that the list never named
     assert verdicts(judge("tls-minimum", TLS_1_2, cut)) == {"hcwsamplestprod01": U, None: U}
@@ -312,10 +325,76 @@ def test_what_was_deleted_since_the_export_no_longer_counts():
     # the server is still there, so its database is; a lock and a group are never in the list and say nothing by it
     after = verdicts(judge("type-allowed", never, before, listed(server, hours=1)))
     assert after == {"hcw-sample-sql-01": S, "db1": S, "l1": S, group["id"].rsplit("/", 1)[-1].lower(): S}
-    assert "db1" not in verdicts(judge("type-allowed", never, before, listed(hours=1)))
+    empty = groups("rg-hcw-sample-prod", hours=1)
+    assert "db1" not in verdicts(judge("type-allowed", never, before, listed(hours=1), empty))
     # an older list, or one that was cut short, deletes nothing
     for no_proof in (listed(server, hours=-1), listed(server, hours=1, cut=True)):
         assert verdicts(judge("type-allowed", never, before, no_proof))["hcw-sample-pip-01"] is C
+
+
+def test_a_resource_in_a_group_the_reading_did_not_see_still_counts():
+    """An identity that may read one resource group gets a list of that group, as if there were no other."""
+    address = row("hcw-sample-pip-01", "Microsoft.Network/publicIPAddresses", group="rg-hcw-sample-other")
+    never = Expectation(property="type", operator=Operator.NEQ, value="microsoft.network/publicipaddresses")
+    seen = listed(row("hcwsamplestprod01"), hours=1)
+    for later in ([seen], [listed(hours=1)], [seen, groups("rg-hcw-sample-prod", hours=1)]):
+        assert verdicts(judge("type-allowed", never, export(address), *later))["hcw-sample-pip-01"] is C
+    assert "hcw-sample-pip-01" not in verdicts(
+        judge("type-allowed", never, export(address), seen, groups("RG-hcw-sample-other", hours=1))
+    )
+
+
+@pytest.mark.parametrize("by_hand", [{"collectionRunId": None}, {"group": True}])
+def test_the_list_of_one_group_is_not_the_whole_subscription(by_hand):
+    address = row("hcw-sample-pip-01", "Microsoft.Network/publicIPAddresses")
+    never = Expectation(property="type", operator=Operator.NEQ, value="microsoft.network/publicipaddresses")
+    one = listed(row("hcwsamplestprod01"), hours=1)
+    if by_hand.pop("group", False):
+        asked = {**one.provenance.parametersRedacted, "resource-group": "sha256:x"}
+        by_hand["provenance"] = one.provenance.model_copy(update={"parametersRedacted": asked})
+    one = one.model_copy(update=by_hand)
+    assert verdicts(judge("type-allowed", never, export(address), one)) == {
+        "hcw-sample-pip-01": C,
+        "hcwsamplestprod01": S,
+        None: U,
+    }
+    # a whole reading makes up for it
+    assert None not in verdicts(judge("type-allowed", never, one, listed(row("hcwsamplestprod01"))))
+
+
+def test_a_claim_about_subscriptions_the_decision_does_not_name_waits_for_them_all():
+    here = listed(row("hcwsamplestprod01"))
+    both = Selector(subscriptionIds=[HERE, OTHER])
+    assert verdicts(judge("region-allowed", IN_CENTRAL, here, selector=both, subscriptionIds=[])) == {
+        "hcwsamplestprod01": S,
+        None: U,
+    }
+    assert verdicts(
+        judge("region-allowed", IN_CENTRAL, here, selector=Selector(subscriptionIds=[HERE]), subscriptionIds=[])
+    ) == {"hcwsamplestprod01": S}
+
+
+def test_a_cut_export_over_several_subscriptions_leaves_all_of_them_in_doubt():
+    rows = [exported_account("a"), {**exported_account("b"), "id": arm("b", subscription=OTHER)}]
+    cut = ingest(
+        kind=EvidenceKind.ARG_EXPORT,
+        evidence_class=EvidenceClass.IMPORTED,
+        payload={"data": rows, "skip_token": "next"},
+        subject=Subject(scope=ScopeKind.TENANT),
+        provenance=SourceProvenance(sourceType=SourceType.UPLOAD),
+        authenticated=False,
+        now=NOW,
+    )
+    assert cut.subject.subscriptionId is None, "the first row does not say what was asked"
+    there = {"subscriptionIds": [OTHER]}
+    assert verdicts(judge("tls-minimum", TLS_1_2, cut, **there)) == {"b": S, None: U}
+    everywhere = {"subscriptionIds": [HERE, OTHER]}
+    assert None in verdicts(judge("tls-minimum", TLS_1_2, cut, listed(row("a")), **everywhere))
+    lists = (listed(row("a")), listed(row("b", subscription=OTHER), subscription=OTHER))
+    assert None not in verdicts(judge("tls-minimum", TLS_1_2, cut, *lists, **everywhere))
+    assert None in verdicts(judge("tls-minimum", TLS_1_2, cut, *lists, subscriptionIds=[])), (
+        "about every subscription there is"
+    )
 
 
 def test_a_name_filter_ignores_the_case_as_azure_does():

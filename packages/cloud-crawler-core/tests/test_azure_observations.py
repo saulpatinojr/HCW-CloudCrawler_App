@@ -10,7 +10,10 @@ from cloud_crawler_core.detectors import DETECTORS, EvidenceDetector
 from cloud_crawler_core.drift import evaluate_decision
 from cloud_crawler_core.hashing import sha256_text
 from cloud_crawler_core.ingest import ingest
+from cloud_crawler_core.ledger import InMemoryLedger
 from cloud_crawler_core.models import (
+    Approval,
+    ApprovalDecision,
     DecisionScope,
     Evidence,
     EvidenceClass,
@@ -18,6 +21,7 @@ from cloud_crawler_core.models import (
     Expectation,
     Operator,
     ProposalKind,
+    ProposalStatus,
     ScopeKind,
     Selector,
     SourceProvenance,
@@ -535,3 +539,55 @@ def test_a_recommendation_keeps_its_explanation():
     [row] = observed("advisor_recommendation_list.cost", "advisor_recommendation_list").payload["rows"]
     assert row["description"].startswith("The cache used less") and row["benefits"] == "Lower monthly cost"
     assert row["learnMoreLink"].startswith("https://learn.microsoft.com/")
+
+
+def checked(ledger: InMemoryLedger, held, hours: int, *rows: dict):
+    """One reading and one check of the ledger's only decision."""
+    ledger.evidence.clear()
+    ledger.add_evidence(answer("advisor_recommendation_list", list(rows), RELIABILITY, hours=hours))
+    at = NOW + timedelta(hours=hours)
+    return ledger.record(evaluate_decision(held, ledger.evidence_for(held, now=at), now=at))
+
+
+def decline(ledger: InMemoryLedger, proposal, hours: float) -> None:
+    ledger.update_proposal(proposal.model_copy(update={"status": ProposalStatus.REJECTED}))
+    at = NOW + timedelta(hours=hours)
+    ledger.add_approval(
+        Approval(approvalId=f"apr_{hours}", proposalId=proposal.proposalId, decision=ApprovalDecision.REJECT,
+                 actorId="sha256:x", at=at, evidenceSnapshotHash="sha256:y")
+    )  # fmt: skip
+
+
+def test_a_recommendation_that_went_away_is_closed_and_asked_about_when_it_comes_back():
+    ledger, held = InMemoryLedger(), decision("advisor-findings", NO_OPEN_FINDINGS)
+    ledger.add_decision(held)
+    [asked] = checked(ledger, held, 0, recommendation()).proposals
+    decline(ledger, asked, 0.5)
+    assert checked(ledger, held, 1, recommendation()).proposals == [], "declined, and nothing is new"
+    assert checked(ledger, held, 2).contradictions == [] and ledger.open_contradictions() == []
+    assert len(checked(ledger, held, 3, recommendation()).proposals) == 1
+
+
+def test_a_second_recommendation_about_the_same_resource_is_asked_about():
+    ledger, held = InMemoryLedger(), decision("advisor-findings", NO_OPEN_FINDINGS)
+    ledger.add_decision(held)
+    first, second = recommendation(), recommendation()
+    second["id"] += "-2"
+    second["properties"]["recommendationTypeId"] = "00000000-0000-0000-0000-0000000000aa"
+    [asked] = checked(ledger, held, 0, first).proposals
+    decline(ledger, asked, 0.5)
+    both = checked(ledger, held, 1, first, second)
+    assert len(both.proposals) == 1 and len(ledger.open_contradictions()) == 2
+    # the first one goes away; the other stays open, and so does the question
+    assert len(checked(ledger, held, 2, second).proposals) == 1 and len(ledger.open_contradictions()) == 1
+
+
+def test_a_question_the_other_copy_still_has_open_closes_once_it_was_declined():
+    ledger, held = InMemoryLedger(), decision("advisor-findings", NO_OPEN_FINDINGS)
+    ledger.add_decision(held)
+    [asked] = checked(ledger, held, 0, recommendation()).proposals
+    double = asked.model_copy(update={"proposalId": "prop_other"})
+    ledger.proposals[double.proposalId] = double
+    ledger._evaluated_proposals.add(double.proposalId)
+    decline(ledger, asked, 0.5)
+    assert checked(ledger, held, 1, recommendation()).proposals == [] and ledger.open_proposals() == []

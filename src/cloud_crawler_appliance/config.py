@@ -226,6 +226,7 @@ class Settings:
     web_client_id: str = ""
     # The subscriptions the page reads. Shown only to someone signed in.
     web_subscription_ids: tuple[str, ...] = ()
+    partly_read_subscription_ids: tuple[str, ...] = ()  # those the Azure MCP identity may read some groups of only
     # Where the ledger is kept across a restart (records.py): a file on this computer, or one blob in Azure Storage
     # reached with a managed identity. Neither set: memory only.
     records_file: str = ""
@@ -390,6 +391,7 @@ class Settings:
             allow_unauthenticated_non_loopback=allow,
             web_client_id=env.get("CC_WEB_CLIENT_ID", "").strip().lower(),
             web_subscription_ids=_guids(env, "CC_WEB_SUBSCRIPTION_IDS"),
+            partly_read_subscription_ids=_guids(env, "CC_PARTLY_READ_SUBSCRIPTION_IDS"),
             records_file=env.get("CC_RECORDS_FILE", "").strip(),
             records_blob_url=env.get("CC_RECORDS_BLOB_URL", "").strip(),
             records_identity_client_id=env.get("CC_RECORDS_IDENTITY_CLIENT_ID", "").strip().lower(),

@@ -58,6 +58,7 @@ async def _read(settings: Settings, ledger: InMemoryLedger, host: AzureMcpHost, 
                 actor_hash=None,
                 max_rows=settings.max_rows,
                 observed_ttl=timedelta(hours=settings.evidence_ttl_hours),
+                partly_read=settings.partly_read_subscription_ids,
             )
             logs.log_event(
                 logs.Word.SCHEDULED_READ,

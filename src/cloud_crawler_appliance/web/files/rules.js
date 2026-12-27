@@ -115,9 +115,10 @@ function plain(group, label, sentence, property) {
 
 export const words = (text) => [...new Set(String(text ?? "").split(/[,\n]/).map((w) => w.trim()).filter(Boolean))];
 
+// An uploaded file is kept for a week, so a rule that needs one does not turn "not known" the day after.
 export function newRule(kind, values = {}, more = {}) {
   const start = Object.fromEntries(RULES[kind].fields.map((f) => [f.name, f.start ?? (f.list ? [] : "")]));
-  return { kind, values: { ...start, ...values }, severity: "high", hours: 24, types: [], tags: {}, names: [], ...more };
+  return { kind, values: { ...start, ...values }, severity: "high", hours: RULES[kind].needsFile ? 168 : 24, types: [], tags: {}, names: [], ...more };
 }
 
 export function sentence(rule) {

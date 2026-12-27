@@ -100,3 +100,7 @@ test("sentences and lists", () => {
   assert.equal(sentence(newRule("region-allowed", { regions: ["a", "b", "c"] }, { tags: { env: "prod" } })), "Everything is in a, b or c (only tagged env=prod)");
   assert.deepEqual(words(" a, b,,a\nc "), ["a", "b", "c"]);
 });
+
+test("a rule that needs a file counts for as long as the file is kept", () => {
+  for (const [kind, rule] of Object.entries(RULES)) assert.equal(newRule(kind).hours, rule.needsFile ? 168 : 24);
+});

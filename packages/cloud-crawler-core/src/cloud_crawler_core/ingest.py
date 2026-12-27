@@ -103,9 +103,9 @@ def ingest(
     now = now or datetime.now(UTC)
     if evidence_class not in ALLOWED_CLASSES[kind]:
         raise IngestionError("invalid_request", f"kind {kind.value} cannot be {evidence_class.value} evidence")
-    if kind in TERRAFORM_KINDS:
-        # Before anything that recurses (hashing, redaction) or copies the document.
-        check_json_bounds(payload)
+    # Before anything that recurses (hashing, redaction) or copies the document. A record nested too deeply to be
+    # written down would also stop every later save of the ledger.
+    check_json_bounds(payload)
     try:
         payload_hash = sha256_of(payload)
     except ValueError, TypeError:
@@ -127,7 +127,11 @@ def ingest(
         if _more_in_azure(payload):
             stored["truncated"] = True
         correlations = [Correlation(type="resource", value=r.id) for r in resources]
+        # Of a cut export without a subscription nobody knows which ones it was asked about.
+        named = subject.subscriptionId is not None or "truncated" not in stored
         subject = _widen_subject(subject, resources)
+        if not named:
+            subject = subject.model_copy(update={"subscriptionId": None})
     elif kind in TERRAFORM_KINDS:
         # Sensitive values are withheld inside the normaliser; the stored payload is the rows and a summary, never
         # the document.

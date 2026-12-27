@@ -167,6 +167,10 @@ run "reader_only_and_only_for_azure_mcp" {
     condition     = toset(keys(azurerm_role_assignment.reader)) == toset(["/subscriptions/00000000-0000-0000-0000-000000000001", "/subscriptions/00000000-0000-0000-0000-000000000006/resourcegroups/hcw-sample-rg"])
     error_message = "the scopes are the listed ones, lower-cased"
   }
+  assert {
+    condition     = output.appliance_settings.CC_PARTLY_READ_SUBSCRIPTION_IDS == "00000000-0000-0000-0000-000000000006"
+    error_message = "the appliance is told which subscription it sees only a part of"
+  }
 }
 
 # The settings each container receives: exactly these names, identifiers only.
@@ -563,6 +567,10 @@ run "timed_reading_while_closed" {
   assert {
     condition     = output.appliance_settings.CC_READ_EVERY_HOURS == "12" && output.appliance_settings.CC_WEB_SUBSCRIPTION_IDS == "00000000-0000-0000-0000-000000000001" && !contains(keys(output.appliance_settings), "CC_WEB_CLIENT_ID")
     error_message = "it reads the subscriptions the identity may read, with no web page needed"
+  }
+  assert {
+    condition     = !contains(keys(output.appliance_settings), "CC_PARTLY_READ_SUBSCRIPTION_IDS")
+    error_message = "a subscription that is read whole is not called partly read"
   }
 }
 

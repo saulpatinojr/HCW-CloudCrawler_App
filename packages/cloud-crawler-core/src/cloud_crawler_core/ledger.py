@@ -31,6 +31,12 @@ from cloud_crawler_core.models import (
 KEPT_EVALUATIONS = 400  # for each decision: a year of daily checks
 
 
+def contradiction_key(claim_id: str, resource_id: str | None, observed: dict[str, Any]) -> tuple[str | None, ...]:
+    """What makes two contradictions the same problem. Advisor can have several things to say about one resource."""
+    what = observed.get("recommendationTypeId") or observed.get("retirementFeatureName")
+    return claim_id, resource_id, None if what is None else str(what)
+
+
 class NotFound(KeyError):
     """A record that is not in this ledger. Callers answer 404; the id never reaches a log."""
 
@@ -128,8 +134,9 @@ class InMemoryLedger:
 
     # drift
     def record(self, result: DriftResult) -> DriftResult:
-        """Keep every finding; merge contradictions by (claim, resource) so firstSeenAt survives re-evaluation; close
-        an open contradiction as `fixed` when the same claim and resource now evaluate `supported`, unless the
+        """Keep every finding; merge contradictions by `contradiction_key` so firstSeenAt survives re-evaluation; close
+        an open contradiction as `fixed` when the same claim and resource now evaluate `supported`, or when the claim
+        was answered in full and no longer finds it (a deleted resource, a recommendation that went away), unless the
         verdict rests on Terraform plans alone or cites a record the ledger does not hold. A proposal still open from an
         earlier evaluation of the same claim is brought up to date, not opened a second time, and one a person declined
         is not asked again while nothing new contradicts the claim."""
@@ -138,17 +145,28 @@ class InMemoryLedger:
         past = self.evaluations.setdefault(result.decisionId, [])
         past.append(Evaluation(evaluatedAt=result.evaluatedAt, summary=result.summary))
         del past[:-KEPT_EVALUATIONS]
-        existing = {(c.claimId, c.resourceId): c for c in self.contradictions.values() if c.resolvedAt is None}
-        for finding in result.findings:
-            key = (finding.claimId, finding.resourceId)
-            if finding.verdict is Verdict.SUPPORTED and key in existing and not self._cannot_show_observed(finding):
-                previous = existing.pop(key)
+        existing = {
+            contradiction_key(c.claimId, c.resourceId, c.observed): c
+            for c in self.open_contradictions(result.decisionId)
+        }
+        fixed = {
+            contradiction_key(f.claimId, f.resourceId, f.observed)
+            for f in result.findings
+            if f.verdict is Verdict.SUPPORTED and not self._cannot_show_observed(f)
+        }
+        # A claim that left nothing unknown would have found the problem again if it were still there.
+        doubtful = {f.claimId for f in result.findings if f.verdict is Verdict.UNKNOWN or self._cannot_show_observed(f)}
+        in_full = {f.claimId for f in result.findings} - doubtful
+        seen = {contradiction_key(c.claimId, c.resourceId, c.observed) for c in result.contradictions}
+        for key, previous in list(existing.items()):
+            if key not in seen and (key in fixed or previous.claimId in in_full):
+                del existing[key]
                 self.contradictions[previous.contradictionId] = previous.model_copy(
                     update={"resolvedAt": result.evaluatedAt, "resolution": ContradictionResolution.FIXED}
                 )
         merged: list[Contradiction] = []
         for contradiction in result.contradictions:
-            key = (contradiction.claimId, contradiction.resourceId)
+            key = contradiction_key(contradiction.claimId, contradiction.resourceId, contradiction.observed)
             if key in existing:
                 previous = existing[key]
                 updated = previous.model_copy(
@@ -170,9 +188,11 @@ class InMemoryLedger:
         }
         proposals: list[ReviewProposal] = []
         for proposal in result.proposals:
-            if self._accepted_as_it_is(proposal, merged):
-                continue
             previous = waiting.get((proposal.decisionId, proposal.kind, tuple(proposal.claimIds)))
+            if self._accepted_as_it_is(proposal, merged):
+                if previous is not None:  # another copy of the program asked it too, before the answer reached it
+                    self.update_proposal(previous.model_copy(update={"status": ProposalStatus.EXPIRED}))
+                continue
             if previous is not None:
                 proposal = proposal.model_copy(
                     update={"proposalId": previous.proposalId, "createdAt": previous.createdAt}
