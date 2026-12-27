@@ -17,7 +17,7 @@ findings without a fix are recorded in `.trivyignore.yaml` at the repository roo
 No Dockerfile reads those two lines; `scripts/check-versions.sh` holds the Terraform default `azure_mcp_image_ref` to
 them, so change the two together.
 
-**Applied to one development environment on 2026-12-26, and running version 0.4.0 since 2026-12-27** (`VALIDATION.md`). CI formats, validates and tests the
+**Applied to one development environment on 2026-12-26, updated there to version 0.4.0 and removed again on 2026-12-27** (`VALIDATION.md`). CI formats, validates and tests the
 Terraform with stand-ins for Azure (`terraform` job of `ci.yml`), with no sign-in. `terraform apply` is the owner's
 step, after reading the plan:
 [Deploy to Azure](https://docs.hybridcloudworks.com/apps/cloud-crawler/deploy-to-azure/). The image is published by `.github/workflows/publish-images.yml`
@@ -72,7 +72,10 @@ there), signed in with `az login`:
 2. See what would be removed, changing nothing: `./cleanup.ps1 -Preview`
 3. Remove it: `./cleanup.ps1`, then type the resource group's name when asked. `./cleanup.ps1 -Yes` does not ask.
 
-If the deployment keeps its records, they are deleted with it.
+Allow up to half an hour: Azure takes long to remove the Container Apps environment (22 minutes on 2026-12-27).
+If the deployment keeps its records, they are deleted with it. Azure may let an administrator recover the deleted
+storage account for up to 14 days
+([Microsoft Learn](https://learn.microsoft.com/azure/storage/common/storage-account-recover)); do not count on it.
 It ends with `All <number> items are gone.` It works only from Terraform's record, so it cannot remove anything else. It
 does not touch the published image on Docker Hub, and it cannot be undone. If it stops part-way, run it again:
 it keeps a note of what it still has to check (`cleanup-pending.json`, never committed) and finishes that.

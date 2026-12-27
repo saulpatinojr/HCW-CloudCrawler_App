@@ -13,6 +13,9 @@ once, merge one before rebasing the next.
 
 ### Fixed
 
+- Removing a deployment no longer lets two deletions touch the same app registration at once. Microsoft Entra refused one
+  of them on 2026-12-27, so `cleanup.ps1` stopped and had to be run a second time. `cleanup.ps1` now also says that
+  removing takes up to half an hour, and no longer says that deleted records can never be recovered.
 - `scripts/cloud_crawler.py read` lists all of Azure Advisor's recommendations under one heading and retirements under
   their own. It had put four of the five kinds of recommendation under "Services retiring". It also shows the resources
   under a plain heading, and says correctly whether what was read survives a restart.

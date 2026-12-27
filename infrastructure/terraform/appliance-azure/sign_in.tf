@@ -50,6 +50,9 @@ resource "azuread_service_principal" "sign_in" {
   count                        = local.create_sign_in ? 1 : 0
   client_id                    = azuread_application.sign_in[0].client_id
   app_role_assignment_required = true
+
+  # Made after the URI, so removed before it: Entra refuses to delete this while the URI of its registration changes.
+  depends_on = [azuread_application_identifier_uri.sign_in]
 }
 
 # The all-zero role id is Entra's "default access": the registration defines no application role of its own.

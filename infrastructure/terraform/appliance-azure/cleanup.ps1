@@ -104,7 +104,7 @@ try {
         }
     }
     if ($created | Where-Object type -EQ 'azurerm_storage_account') {
-        Write-Host "`nIncluded: the appliance's kept records (decisions, answers, findings and evidence). They are deleted for good."
+        Write-Host "`nIncluded: the appliance's kept records (decisions, answers, findings and evidence). Azure may let an administrator recover the deleted storage account for up to 14 days; do not count on it."
     }
     if ($note) {
         Write-Host "`nAn earlier run could not confirm these, so they are finished and checked again:`n"
@@ -112,6 +112,9 @@ try {
     }
     if ($signInByHand) {
         Write-Host "`nNot included: the sign-in app registration ($($settings.CC_ENTRA_AUDIENCE)). It was made by hand, not by this deployment."
+    }
+    if ($created | Where-Object type -EQ 'azurerm_container_app_environment') {
+        Write-Host "`nRemoving the Container Apps environment is slow on Azure's side: allow up to half an hour, and leave this window open."
     }
     if ($Preview) { Write-Host "`nPreview only: nothing was removed."; exit 0 }
 

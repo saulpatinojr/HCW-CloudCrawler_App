@@ -1131,3 +1131,20 @@ because it still expected Advisor to be asked twice. That is fixed after the rel
 
 **Not verified:** anything on the live page behind the sign-in in this version; a decision (not only evidence) surviving a
 restart in Azure Storage; the second timed read, due 12 hours later; the read on a large subscription; browsers other than Edge.
+
+## Ran for removing the deployment (2026-12-27)
+
+The owner asked for the development deployment to be removed, a few minutes after the run above. This was the first real
+run of `cleanup.ps1`.
+
+| What | Result |
+| --- | --- |
+| `cleanup.ps1 -Preview` | 23 items; the resource group held nothing else, and the ledger held no decision |
+| `cleanup.ps1 -Yes`, first run | Removed 21 items, then stopped with exit code 1. Entra had refused to delete one service principal: "the backing application's identifierUris changed concurrently". The Container Apps environment alone took 22 minutes |
+| `cleanup.ps1 -Yes`, second run | Continued from its note, removed the last 2, emptied the recycle bin and confirmed everything: exit code 0 after 72 seconds |
+| Asked separately, by ids noted before the removal | The resource group does not exist; no resource with the deployment's tag or names is left in the subscription; none of the three registrations, their service principals or the two managed identities exists, in the directory or its recycle bin; none of them holds a role; no deleted log workspace is kept; the address no longer answers |
+| Kept by Azure | The deleted storage account is still in Azure's list of deleted accounts, from which an administrator may be able to recover it for up to 14 days |
+
+The clash is fixed in the Terraform code: each service principal is now removed before the URI of its registration.
+
+**Not verified:** that fix against the real Entra, which takes another deployment and its removal.
