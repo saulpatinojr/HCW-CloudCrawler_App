@@ -11,6 +11,19 @@ once, merge one before rebasing the next.
 
 ## [Unreleased]
 
+### Added
+
+- **One command removes a deployment.** `infrastructure/terraform/appliance-azure/cleanup.ps1` removes everything
+  Terraform recorded, empties the two app registrations out of the directory's recycle bin, and then asks Azure and
+  Entra whether each item is gone. If it stops part-way, the next run finishes the rest. `-Preview` changes nothing. How to use it is in `infrastructure/README.md`.
+- **The deployment can create the appliance's own sign-in registration** (`sign_in.tf`), for the people listed in
+  `sign_in_user_object_ids` only, so that it is removed with everything else. Setting `appliance_auth_audience` still
+  uses a registration the owner made. It holds no password and no certificate.
+
+### Changed
+
+- Removing the deployment also removes its Log Analytics workspace for good, instead of keeping it recoverable.
+
 ## [0.2.1] - 2026-12-26
 
 Release 0.2.1 of the App edition and of the engine `cloud-crawler-core`. It fixes the App's reading of real Azure

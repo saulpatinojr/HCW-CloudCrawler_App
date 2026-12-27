@@ -41,6 +41,9 @@ variables {
   appliance_auth_audience = "api://00000000-0000-0000-0000-000000000003"
   location                = "samplecentral"
   location_short          = "smp"
+  # The defaults, written out: terraform test also reads a terraform.tfvars in this folder.
+  environment             = "prod"
+  sign_in_user_object_ids = []
 }
 
 # The shape of the deployment: two apps, both internal, one copy each, by digest.
@@ -370,4 +373,37 @@ run "an_environment_word_outside_the_convention_is_refused" {
     environment = "demo"
   }
   expect_failures = [var.environment]
+}
+
+# The appliance's own sign-in: made here unless the owner supplies one, for the listed people only.
+run "sign_in_is_created_when_no_audience_is_given" {
+  command = plan
+  variables {
+    appliance_auth_audience = null
+    sign_in_user_object_ids = ["00000000-0000-0000-0000-000000000021"]
+  }
+  assert {
+    condition     = output.appliance_settings.CC_ENTRA_AUDIENCE == "api://00000000-0000-0000-0000-000000000004 00000000-0000-0000-0000-000000000004"
+    error_message = "the appliance accepts tokens for the registration made here, by address and by client id"
+  }
+  assert {
+    condition     = azuread_application.sign_in[0].sign_in_audience == "AzureADMyOrg" && azuread_service_principal.sign_in[0].app_role_assignment_required
+    error_message = "single tenant, and only assigned people get a token"
+  }
+  assert {
+    condition     = one(one(azuread_application.sign_in[0].api[*]).oauth2_permission_scope[*].value) == "access_as_user"
+    error_message = "the scope the human-only tools need"
+  }
+  assert {
+    condition     = keys(azuread_app_role_assignment.sign_in_user) == ["00000000-0000-0000-0000-000000000021"]
+    error_message = "exactly the listed people"
+  }
+}
+
+run "a_supplied_audience_creates_no_sign_in" {
+  command = plan
+  assert {
+    condition     = length(azuread_application.sign_in) + length(azuread_service_principal.sign_in) + length(azuread_app_role_assignment.sign_in_user) == 0
+    error_message = "the owner's own registration is used as it is"
+  }
 }

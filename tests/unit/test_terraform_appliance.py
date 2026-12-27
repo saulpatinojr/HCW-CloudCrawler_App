@@ -4,7 +4,7 @@
 checks here need no Terraform: they hold the files to the rest of the repository. The arguments of the Azure MCP
 container must be the list written once in mcp_host/contract.py; the settings handed to the appliance must be names
 config.py reads; and nothing in the folder may create, read or store a secret. These are static checks of the text.
-Nothing here plans or applies anything, and nothing was deployed."""
+Nothing here plans or applies anything. cleanup.ps1 is run in test_cleanup_script.py, against stand-ins."""
 
 from __future__ import annotations
 
@@ -47,9 +47,10 @@ def has_default(variable: str) -> bool:
 
 
 def test_the_folder_holds_the_expected_files():
-    assert [p.name for p in FILES] == ["auth.tf", "main.tf", "outputs.tf", "variables.tf"]
+    assert [p.name for p in FILES] == ["auth.tf", "main.tf", "outputs.tf", "sign_in.tf", "variables.tf"]
     for name in (
         "azure-mcp-args.json",
+        "cleanup.ps1",
         "terraform.tfvars.example",
         ".terraform.lock.hcl",
         "tests/hosted_run.tftest.hcl",
@@ -192,7 +193,22 @@ def test_nothing_creates_reads_or_stores_a_secret():
     assert 'azure_mcp_role_value = "Mcp.Tools.ReadWrite.All"' in code(TF / "auth.tf")
     assignment = block(code(TF / "auth.tf"), 'resource "azuread_app_role_assignment" "appliance" {')
     assert "principal_object_id = azurerm_user_assigned_identity.appliance.principal_id" in assignment
-    assert ALL.count('resource "azuread_app_role_assignment"') == 1, "the appliance's identity is the only assignee"
+    assert code(TF / "auth.tf").count('resource "azuread_app_role_assignment"') == 1, (
+        "the appliance's identity is the only assignee of the Azure MCP role"
+    )
+    sign_in = code(TF / "sign_in.tf")
+    assert "azure_mcp" not in sign_in, "signing in to the appliance never reaches the Azure MCP registration"
+    assert "app_role_assignment_required = true" in sign_in, "only the listed people get a token"
+
+
+def test_the_cleanup_removes_only_what_the_state_records_and_checks_it_is_gone():
+    script = (TF / "cleanup.ps1").read_text(encoding="utf-8")
+    assert "terraform show -json" in script and "terraform plan -destroy" in script
+    for by_name in ("az group delete", "az ad app delete", "az resource delete", "-auto-approve"):
+        assert by_name not in script, f"{by_name}: nothing is removed by name or without the plan"
+    assert script.index("if ($Preview)") < script.index("terraform apply"), "a preview ends before anything changes"
+    assert script.index("Read-Host") < script.index("terraform apply"), "it asks first"
+    assert "az group exists" in script and "az role assignment list" in script and "deletedItems" in script
 
 
 def test_images_are_deployed_by_digest_and_never_by_a_floating_tag():
@@ -208,7 +224,7 @@ def test_images_are_deployed_by_digest_and_never_by_a_floating_tag():
 
 def test_no_real_tenant_subscription_or_region_is_named():
     variables = code(TF / "variables.tf")
-    for name in ("tenant_id", "reader_scopes", "appliance_auth_audience", "location", "location_short", "image_ref"):
+    for name in ("tenant_id", "reader_scopes", "location", "location_short", "image_ref"):
         assert not has_default(block(variables, f'variable "{name}" {{')), f"{name} must have no default"
     everything = ALL + (TF / "terraform.tfvars.example").read_text(encoding="utf-8")
     everything += (TF / "tests" / "hosted_run.tftest.hcl").read_text(encoding="utf-8")

@@ -58,3 +58,11 @@ output "azure_mcp_telemetry" {
   description = "Plain words: whether the Azure MCP container sends usage telemetry to Microsoft."
   value       = var.azure_mcp_telemetry_enabled ? "on: the server's default (usage telemetry goes to Microsoft)" : "off: AZURE_MCP_COLLECT_TELEMETRY=false"
 }
+output "appliance_auth_audience" {
+  description = "What a caller's token must be for (CC_ENTRA_AUDIENCE)."
+  value       = local.appliance_auth_audience
+}
+output "sign_in_application_client_id" {
+  description = "Client id of the sign-in registration this folder created; null when the owner supplied one."
+  value       = one(azuread_application.sign_in[*].client_id)
+}

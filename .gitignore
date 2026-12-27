@@ -53,6 +53,8 @@ build/
 *.tfstate.json
 *.tfplan
 *.tfplan.json
+# what cleanup.ps1 still has to check; it holds real ids
+cleanup-pending.json*
 *.tfvars
 !*.tfvars.example
 crash.log

@@ -46,10 +46,21 @@ variable "reader_scopes" {
 
 variable "appliance_auth_audience" {
   type        = string
-  description = "The audience of the appliance's OWN sign-in (CC_ENTRA_AUDIENCE, ADR 0004): the Application ID URI of the appliance's API registration, optionally followed by a space and its client id. That registration is made by the owner (README, \"Signing in with Microsoft Entra\"); it is not the Azure MCP registration this folder creates."
+  description = "Leave unset to have this folder create the appliance's own sign-in registration (sign_in.tf), so one destroy removes it too. Set it to use a registration the owner made (README, \"Signing in with Microsoft Entra\"): its Application ID URI, optionally followed by a space and its client id (CC_ENTRA_AUDIENCE, ADR 0004). It is never the Azure MCP registration."
+  default     = null
   validation {
-    condition     = can(regex("^[^\\s,]+( [^\\s,]+)?$", var.appliance_auth_audience))
+    condition     = var.appliance_auth_audience == null || can(regex("^[^\\s,]+( [^\\s,]+)?$", var.appliance_auth_audience))
     error_message = "appliance_auth_audience must be one or two values separated by one space, for example \"api://00000000-0000-0000-0000-000000000003\"."
+  }
+}
+
+variable "sign_in_user_object_ids" {
+  type        = list(string)
+  description = "Entra object ids of the people (or groups) who may sign in to the appliance. Used only when this folder creates the sign-in registration. Nobody else in the directory can get a token for it."
+  default     = []
+  validation {
+    condition     = alltrue([for id in var.sign_in_user_object_ids : can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", id))])
+    error_message = "sign_in_user_object_ids must hold lower-case GUIDs."
   }
 }
 

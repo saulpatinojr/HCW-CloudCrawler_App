@@ -22,8 +22,9 @@ approved.** Each claim in a decision record is bound to a deterministic detector
 evidence, never written by a model.
 
 > [!IMPORTANT]
-> **Not production.** This is version 0.2.1, the first implementation slice. The hosted connection, the image release
-> and the Azure deployment code exist but have **not been run** against a real managed identity, Docker Hub or Azure
+> **Not production.** This is version 0.2.1, the first implementation slice. The image is
+> published and one development deployment has run on Azure (2026-12-26), but nobody outside it can reach it yet and the
+> ledger is kept in memory only
 > ("What is built today" below and [VALIDATION.md](VALIDATION.md) say exactly what has and has not been exercised).
 
 **Full documentation:** [docs.hybridcloudworks.com/apps/cloud-crawler](https://docs.hybridcloudworks.com/apps/cloud-crawler/)
@@ -103,9 +104,9 @@ each with its own user-assigned managed identity.
 
 | Piece | State today |
 | --- | --- |
-| The hosted connection (`CC_AZMCP_MODE=http`) | Built, **off by default**. Tested against a fake server and a fake identity, and against the real 3.0.0 server on `127.0.0.1`. Not yet run against a real managed identity. |
-| The image release (`publish-images.yml`) | Built, switched off until the owner does the steps under "Releasing the image". No image published yet. |
-| The deployment code (`infrastructure/terraform/appliance-azure/`) | Built: two container apps, two managed identities and the read-only access the connection needs. Plan-only tests with mocked providers; never applied. |
+| The hosted connection (`CC_AZMCP_MODE=http`) | Built, **off by default**. Tested against a fake server and a fake identity, and against the real 3.0.0 server on `127.0.0.1`. Run once on Azure with a real managed identity (2026-12-26). |
+| The image release (`publish-images.yml`) | Built and switched on. `v0.2.1` is the first published image. |
+| The deployment code (`infrastructure/terraform/appliance-azure/`) | Built: two container apps, two managed identities and the read-only access the connection needs. Applied once, to a development environment (2026-12-26); CI tests it with mocked providers. |
 | On-behalf-of, live collectors beyond the standard sequence, the persistent ledger, the `cost-ceiling` detector, an operator pane | Not yet. |
 
 ## Detectors
@@ -216,11 +217,11 @@ It is **off by default**, and it changes nothing for the other modes.
 
 **What has and has not been run.** The connection is tested on this computer against a fake server and a fake
 identity, and the real Azure MCP Server 3.0.0 answers it over HTTP on this computer's own address (`initialize` and
-`tools/list` only). It has **not** been exercised against a real managed identity: no token was ever asked from
-Azure, no call to Azure was made, and the container image was never run. The workflow that publishes the image
-("Releasing the image" below) and the deployment code that would run it in Azure
-([Deploy to Azure](https://docs.hybridcloudworks.com/apps/cloud-crawler/deploy-to-azure/)) now exist, but no image has been published and nothing has been
-deployed, so today there is still nowhere hosted to switch this on. [VALIDATION.md](VALIDATION.md) has the detail.
+`tools/list` only). On 2026-12-26 the published image ran in one
+development deployment on Azure
+([Deploy to Azure](https://docs.hybridcloudworks.com/apps/cloud-crawler/deploy-to-azure/)) and read the subscription
+with a real managed identity. It has **not** been tried by a signed-in person calling the deployed appliance: nothing
+outside its Azure environment can reach it yet. [VALIDATION.md](VALIDATION.md) has the detail.
 
 **How it signs in, and what it holds.** A managed identity is an identity Azure gives to a running resource, with no
 password or key that anyone holds. When a run starts, the appliance asks its own container's identity endpoint (a
@@ -824,9 +825,8 @@ Hub (a public registry of images) as `docker.io/hybridcloudworks/img-cc-applianc
 `.github/workflows/publish-images.yml`
 ([ADR 0008](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0008-hosted-run-on-container-apps-with-azure-mcp-over-http/), decision 5).
 
-> **Status: dry runs only.** No image has been published. Manual dry runs of the workflow have run on GitHub since
-> 2026-12-18 (they build and scan the image and publish nothing; see `CHANGELOG.md`), and publishing stays switched
-> off until the owner turns it on. The tests check the files as text and run the scripts against stand-ins.
+> **Status: in use.** The first image, `v0.2.1`, was published on 2026-12-26 after a green dry run, and publishing is
+> switched on. The tests check the files as text and run the scripts against stand-ins.
 
 **What starts it, and what each start does.**
 
@@ -1021,7 +1021,7 @@ tests/                         unit, security, contract (Azure MCP 3.0.0 snapsho
 samples/                       fictional Resource Graph exports, decisions and recorded Azure MCP results
                                (subscription 00000000-0000-0000-0000-000000000001)
 infrastructure/docker/         the hardened Dockerfile, the pinned base image and the pinned Azure MCP Server image
-infrastructure/terraform/      appliance-azure: the deployment code for Azure Container Apps (planned and tested, never applied here)
+infrastructure/terraform/      appliance-azure: the deployment code for Azure Container Apps and cleanup.ps1, which removes it
 scripts/                       the lockfile check, the release version guard, the pre-tag check, the release publisher, the release wheel verifier, the image scan,
                                the image proofs, the image signing and verifying scripts and the documentation governance check
 .github/workflows/             ci, security, image-scan, codeql, dependency-review, publish-core (the engine release),

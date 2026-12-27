@@ -1017,3 +1017,21 @@ read-only, against one real subscription. No identifier or resource name from it
 **Not verified:** the hosted connection over HTTP with a managed identity (its answer is read by the same function,
 but no such answer was seen), `terraform apply`, a published image, and the coverage floor. The Azure MCP HTTP
 contract tests cannot run on Windows (`os.killpg` does not exist there).
+
+## Ran for the first image and the first deployment (2026-12-26)
+
+With the owner's approval for each step, from the owner's computer. This is the evidence ADR 0008 ("Validation") was
+waiting for. No real identifier is recorded here.
+
+| What | Result |
+| --- | --- |
+| Release `v0.2.1` | Both dry runs green on the tagged commit, `pre-tag-check.py` said `safe to tag`, then `publish-core.yml` and `publish-images.yml` succeeded on the tag |
+| The image | `docker.io/hybridcloudworks/img-cc-appliance-app@sha256:4580bb8d2b1c29539cdd62c55b436ecbce979033a53776bc6d4a020f203f8399`; Docker Hub's `v0.2.1` names the same digest |
+| `terraform apply` (from the branch that adds `sign_in.tf`) | `16 added, 0 changed, 0 destroyed`; both container apps `Running`, no restarts, both internal |
+| Azure MCP app, from inside the appliance container | `GET /health` 200; a call without a token 401. It honours its arguments and answered no redirect |
+| Appliance, from inside its container | `/api/health`: version 0.2.1, `azureConnectivity: http-managed-identity`, `auth: entra`; `POST /mcp` without a token 401 |
+| The standard collection sequence over the hosted connection | Five tools `ok`, 18 rows, no error, `identityMode: managed-identity`. It was started by a script in the container that used the appliance's own settings and code, not through its `/mcp` endpoint |
+| `cleanup.ps1 -Preview` against the live deployment | Listed exactly the 16 items and removed nothing |
+
+**Not verified:** a signed-in person calling the deployed `/mcp` (nothing outside the environment can reach it); the
+same run with Reader removed; `cleanup.ps1` actually removing a deployment.

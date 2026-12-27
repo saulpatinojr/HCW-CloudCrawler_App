@@ -25,7 +25,12 @@ terraform {
 # The subscription the resources are created in comes from the environment variable ARM_SUBSCRIPTION_ID (the runbook
 # sets it), so no subscription id is written in a file.
 provider "azurerm" {
-  features {}
+  features {
+    # Removing the deployment removes the logs too, instead of keeping the workspace recoverable for 14 days.
+    log_analytics_workspace {
+      permanently_delete_on_destroy = true
+    }
+  }
 }
 
 # The directory the app registration is created in. Naming it here makes a plan against the wrong directory fail
@@ -74,7 +79,7 @@ locals {
     PORT                        = "8080"
     CC_AUTH_MODE                = "entra"
     CC_ENTRA_TENANT_ID          = var.tenant_id
-    CC_ENTRA_AUDIENCE           = var.appliance_auth_audience
+    CC_ENTRA_AUDIENCE           = local.appliance_auth_audience
     CC_ALLOWED_HOSTS            = local.appliance_internal_fqdn
     CC_AZMCP_MODE               = "http"
     CC_AZMCP_URL                = "https://${azurerm_container_app.azure_mcp.ingress[0].fqdn}/"
