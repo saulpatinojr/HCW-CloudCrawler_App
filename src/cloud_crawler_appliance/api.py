@@ -9,6 +9,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from cloud_crawler_core import __version__ as engine_version
 from cloud_crawler_core.detectors import DETECTORS
@@ -76,6 +77,7 @@ def create_app(
     host = host if host is not None else host_for(settings, env)
     records = Records(ledger, store or store_for(settings, env))
     reading = asyncio.Lock()
+    last_timed_read: dict[str, Any] = {}
     entra = settings.auth_mode == "entra"
     verifier = TokenVerifier(settings, jwks_fetcher) if entra else None
     mcp = build_mcp_server(
@@ -112,14 +114,16 @@ def create_app(
         except RecordsError as exc:
             logs.log_event("startup_refused", status=logs.word(exc.code), error=True)
             raise
-        timer = None
+        running = [asyncio.create_task(records.keep_trying())]
         async with mcp_app.router.lifespan_context(mcp_app):
             if settings.read_every_hours and host is not None:
-                timer = asyncio.create_task(read_on_a_timer(settings, ledger, host, records, reading))
+                running.append(
+                    asyncio.create_task(read_on_a_timer(settings, ledger, host, records, reading, last_timed_read))
+                )
             yield
-        if timer is not None:
-            timer.cancel()
-            await asyncio.gather(timer, return_exceptions=True)
+        for task in running:
+            task.cancel()
+        await asyncio.gather(*running, return_exceptions=True)
         await records.save()  # what an earlier save could not keep, or a read that was cut short
         logs.log_event("shutdown")
 
@@ -153,6 +157,7 @@ def create_app(
                 "openProposals": len(ledger.open_proposals()),
                 "kept": records.kept,
                 "saveFailed": records.save_failed,
+                "changesOverruled": records.overruled,
             },
             "limits": {
                 "maxUploadBytes": settings.max_upload_bytes,
@@ -163,7 +168,7 @@ def create_app(
         }
 
     if settings.web_page:
-        add_web_page(app, settings, can_read=host is not None, kept=records.kept)
+        add_web_page(app, settings, can_read=host is not None, kept=records.kept, timed=last_timed_read)
 
     @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"])
     def api_catch_all(rest: str) -> JSONResponse:

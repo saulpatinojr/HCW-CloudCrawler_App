@@ -56,7 +56,8 @@ const IN_USE = ["draft", "proposed", "accepted"];
 const keepsRecords = () => Boolean(page.kept) && page.kept !== "memory"; // the app says where: "memory", "file" or "azure-storage"
 
 async function load() {
-  const [asked, listed, open, all, read, ...added] = await Promise.all([
+  const [setup, asked, listed, open, all, read, ...added] = await Promise.all([
+    ask("/api/page"),
     ask("/api/health"),
     tool("adr_list", { limit: 200 }),
     tool("review_list", { limit: 200 }),
@@ -82,7 +83,7 @@ async function load() {
     Promise.all(runs.map((run) => Promise.all(run.ids.map(record)))),
     Promise.all(files.map((f) => record(f.evidenceId))),
   ]);
-  health = asked;
+  [page, health] = [setup, asked];
   runs.forEach((run, i) => { run.missing = missingLists(records[i]); });
   state = { decisions, reviews: answers, records: records.flat(), runs, evidence, files: fileRecords, items: readings([...fileRecords, ...records.flat()]) };
   draw();
@@ -172,6 +173,7 @@ function tile(number, label, tone, onclick) {
 
 function drawOverview() {
   $("unsaved").hidden = !health.ledger?.saveFailed;
+  $("overruled").hidden = !health.ledger?.changesOverruled;
   const live = accepted();
   const rules = live.flatMap((d) => d.rules);
   const open = state.reviews.filter(isOpen).length;
@@ -180,6 +182,7 @@ function drawOverview() {
   document.querySelectorAll("[data-last-read]").forEach((el) => { el.textContent = lastRead(); });
   $("read-what").replaceChildren(...(page.subscriptions.length > 1 ? [choose("What to read", { "": "Every subscription", ...Object.fromEntries(page.subscriptions.map((s) => [s, s])) }, readWhat, (v) => { readWhat = v; })] : []));
   const missing = state.runs.flatMap((r) => r.missing.map((m) => `${m}${state.runs.length > 1 ? `, for ${r.subscription}` : ""}.`));
+  if (page.lastTimedRead && !page.lastTimedRead.whole) missing.push(`The timed read on ${when(page.lastTimedRead.at)} did not get everything. The app tries again in ${hoursWord(page.readEveryHours)}, or press “Read Azure now”.`);
   $("missing").hidden = !missing.length;
   $("missing").replaceChildren(...missing.map((m) => make("li", {}, m)));
   const serious = matching(state.items, "recommendation", "", { impact: "High" }).filter((i) => i.bad).length;

@@ -10,6 +10,7 @@ from typing import Any
 
 from pydantic import BaseModel, TypeAdapter
 
+from cloud_crawler_core.detectors.azure_observations import current_records
 from cloud_crawler_core.models import (
     Approval,
     ApprovalDecision,
@@ -279,10 +280,12 @@ class InMemoryLedger:
             setattr(self, name, table)
         self._evaluated_proposals = evaluated
 
-    def prune(self, now: datetime) -> None:
+    def prune(self, now: datetime, *, keep_expired: timedelta = KEEP_EXPIRED_EVIDENCE) -> None:
         """Drop what no longer says anything: findings older than a decision's last two evaluations, and evidence that
         expired over a week ago and that no kept finding, open contradiction or open proposal cites. Decisions,
-        approvals, contradictions, proposals and the summaries of past checks always stay."""
+        approvals, contradictions, proposals and the summaries of past checks always stay. A reading of Azure that a
+        later one answered again goes at once, unless something cites it: nothing is judged on it any more, and hourly
+        readings would add up. `keep_expired` replaces the week."""
         findings = list(self.findings.values())
         evaluations: dict[str, set[datetime]] = {}
         for finding in findings:
@@ -293,7 +296,11 @@ class InMemoryLedger:
                 self.findings.pop(finding.findingId, None)
         citing = [*self.findings.values(), *self.open_contradictions(), *self.open_proposals()]
         cited = {evidence_id for record in citing for evidence_id in record.evidenceIds}
-        for record in list(self.evidence.values()):
-            expired = record.expiresAt is not None and record.expiresAt < now - KEEP_EXPIRED_EVIDENCE
-            if expired and record.evidenceId not in cited:
+        ever_cited = cited.union(*(p.evidenceIds for p in self.proposals.values()))
+        records = list(self.evidence.values())
+        speaking = {record.evidenceId for record in current_records(records)}
+        for record in records:
+            expired = record.expiresAt is not None and record.expiresAt < now - keep_expired
+            answered_again = record.evidenceId not in speaking and record.evidenceId not in ever_cited
+            if answered_again or (expired and record.evidenceId not in cited):
                 self.evidence.pop(record.evidenceId, None)

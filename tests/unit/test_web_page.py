@@ -110,6 +110,7 @@ def test_on_this_computer_the_page_works_without_a_sign_in():
             "subscriptions": [SUBSCRIPTION],
             "canRead": True,
             "readEveryHours": 0,
+            "lastTimedRead": None,
             "kept": "memory",
             "evidenceTtlHours": 24,
             "version": __version__,

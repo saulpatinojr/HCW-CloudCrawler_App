@@ -24,6 +24,7 @@ so the lab edition, which never has one, never lists it.
 from __future__ import annotations
 
 import asyncio
+import json
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -68,6 +69,7 @@ from cloud_crawler_core.models import (
     Verdict,
 )
 from cloud_crawler_core.normalize import IngestionError
+from cloud_crawler_core.normalize.terraform import check_json_bounds
 from cloud_crawler_core.report import bundle
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -359,6 +361,18 @@ def _human_hash(ctx: Context, supplied: str | None, policy: AuthPolicy) -> str:
     return actor
 
 
+def _refuse_what_cannot_be_kept(record: DecisionRecord) -> None:
+    """A claim's parameters and expected value may be any JSON. One that is nested too deep, or that cannot be written
+    and read back, would later stop every save for everyone."""
+    try:
+        check_json_bounds([[c.parameters, c.expectation.value] for c in record.claims], max_depth=20)
+        DecisionRecord.model_validate_json(json.dumps(record.model_dump(mode="json")))
+    except IngestionError, ValueError, RecursionError:
+        raise ToolError(
+            "invalid_request: a claim's parameters or expected value are nested too deep, or are not plain JSON"
+        ) from None
+
+
 def _counts_until(
     ledger: InMemoryLedger, decision: DecisionRecord, findings: list[DriftFinding]
 ) -> dict[str, datetime]:
@@ -389,6 +403,12 @@ def evaluate(ledger: InMemoryLedger, decision: DecisionRecord) -> DriftResult:
     return result
 
 
+NOT_SAVED = (
+    "Not saved yet: this was done, but the place the records are kept in did not take it. The appliance keeps trying; "
+    "until it succeeds, a restart would lose it."
+)
+
+
 class _SavingServer(MCPServer):
     """Keeps the records after every tool that is not read-only: the one place a tool call leads to a save."""
 
@@ -402,6 +422,8 @@ class _SavingServer(MCPServer):
         async with nullcontext() if name == "collection_run_azure" else self.records.changing:
             result = await super().call_tool(name, arguments, context)
         await self.records.save()
+        if self.records.save_failed and isinstance(result, types.CallToolResult) and not result.is_error:
+            result.content.append(types.TextContent(type="text", text=NOT_SAVED))
         return result
 
 
@@ -524,6 +546,7 @@ def build_mcp_server(
             createdBy=created_by,
             createdAt=now,
         )
+        _refuse_what_cannot_be_kept(record)
         ledger.add_decision(record)
         logs.log_event("decision_created", claims=len(claims), status=record.status.value)
         return DecisionCreated(

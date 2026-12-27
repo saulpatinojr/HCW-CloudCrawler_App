@@ -9,11 +9,12 @@ The rule both ways is that kept records are never lost silently:
   because its first save would replace them. Storage that does not answer, or does not let the identity in yet (a new
   role can take minutes to work), is asked again for `START_SECONDS` first.
 - **Saving.** A save that fails keeps the change in memory, says so in the log and in `/api/health`, and is tried
-  again at the next change and at shutdown.
+  again every minute, at the next change and at shutdown.
 - **Two copies at once** (Azure runs the old and the new one side by side during an update). Every write names the
   version it replaces, and storage refuses it (412) when another copy wrote since. This copy then reads what the other
-  one wrote and adds its own changes, record by record. Only when both changed the *same* record does it stop: nothing
-  is written, the save counts as failed, and what is stored stands. A restart then continues from what is stored.
+  one wrote and adds its own changes, record by record. What checks wrote is settled by rule. When people changed the
+  *same* record in both, the one stored first stands, and `/api/health` counts the other (`changesOverruled`) so that
+  the page can say so.
 """
 
 from __future__ import annotations
@@ -23,9 +24,10 @@ import contextlib
 import json
 import os
 import tempfile
+import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, Protocol
@@ -58,11 +60,13 @@ STORAGE_VERSION = "2023-11-03"
 STORAGE_CONNECT_SECONDS = 5
 STORAGE_TOTAL_SECONDS = 20  # one request, whole
 # Read into memory at start, so never written larger either.
-MAX_RECORDS_BYTES = 64 * 1024 * 1024
+# A save holds the ledger a few times over: at this size the process was measured at 350 MB, of the container's 1 GiB.
+MAX_RECORDS_BYTES = 32 * 1024 * 1024
 # Under the 120 seconds the deployment's start-up probe allows.
 START_SECONDS = 90
 START_RETRY_SECONDS = 5
 SAVE_TRIES = 3
+RETRY_SECONDS = 60  # between two tries of a save that failed, when nothing else changes meanwhile
 
 
 class RecordsError(RuntimeError):
@@ -89,6 +93,7 @@ class FileRecords:
     def __init__(self, path: str) -> None:
         self._path = Path(path)
         self._seen: tuple[int, int] | None = None
+        self._writing = threading.Lock()  # a cancelled save leaves its thread writing: the next one waits for it
 
     def _now(self) -> tuple[int, int] | None:
         try:
@@ -112,9 +117,13 @@ class FileRecords:
 
     async def write(self, content: bytes) -> None:
         try:
-            await asyncio.to_thread(self._replace, content)
+            await asyncio.to_thread(self._replace_alone, content)
         except OSError:
             raise RecordsError(UNAVAILABLE) from None
+
+    def _replace_alone(self, content: bytes) -> None:
+        with self._writing:
+            self._replace(content)
 
     def _replace(self, content: bytes) -> None:
         """Written beside it, then swapped in one step: a stop half-way leaves the old records whole. mkstemp makes the
@@ -232,10 +241,41 @@ def _checked(content: bytes) -> dict[str, Any]:
     return data
 
 
-def merged(base: dict[str, Any], mine: dict[str, Any], theirs: dict[str, Any]) -> dict[str, Any]:
-    """`theirs` with what changed between `base` and `mine` put into it. A record both sides changed differently is
-    `records_conflict`: no rule here can say which of two answers a person meant."""
+def _both_changed(name: str, mine: dict[str, Any], theirs: dict[str, Any]) -> dict[str, Any] | None:
+    """The one that counts of a record both copies changed. None: no rule can say, people said two different things."""
+    if name == "contradictions":  # written by checks alone: closed is closed, otherwise the later check knows better
+        closed = [record for record in (theirs, mine) if record["resolvedAt"]]
+        return closed[0] if closed else max(theirs, mine, key=lambda record: record["lastSeenAt"])
+    if name == "proposals":  # a check updates an open one; a person's answer counts for more, and so does its closing
+        for weaker in ("open", "expired"):
+            if weaker in (theirs["status"], mine["status"]):
+                return theirs if mine["status"] == weaker != theirs["status"] else mine
+    return None
+
+
+def _drop_asked_twice(result: dict[str, Any], theirs: dict[str, Any]) -> None:
+    """Both copies found the same thing for the first time and each opened a record of its own. One is enough: this
+    copy's goes."""
+    evaluated = set(result.get("evaluatedProposals", ()))
+    for name, is_open, what in (
+        ("contradictions", lambda r: not r["resolvedAt"], lambda r: (r["claimId"], r["resourceId"])),
+        (
+            "proposals",
+            lambda r: r["status"] == "open" and r["proposalId"] in evaluated,
+            lambda r: (r["decisionId"], r["kind"], *r["claimIds"]),
+        ),
+    ):
+        table = result.get(name, {})
+        there = {what(record) for key, record in table.items() if key in theirs[name] and is_open(record)}
+        for key in [k for k, r in table.items() if k not in theirs[name] and is_open(r) and what(r) in there]:
+            del table[key]
+
+
+def merged(base: dict[str, Any], mine: dict[str, Any], theirs: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    """`theirs` with what changed between `base` and `mine` put into it, and how many of those changes could not be: a
+    record that people changed differently in both copies stays as `theirs` has it, because that was stored first."""
     result: dict[str, Any] = {}
+    overruled: set[str] = set()
     for name, table in mine.items():
         if isinstance(table, list):  # ids that are only ever added
             result[name] = sorted({*table, *theirs[name]})
@@ -245,23 +285,29 @@ def merged(base: dict[str, Any], mine: dict[str, Any], theirs: dict[str, Any]) -
             old, other = base[name], theirs[name]
             records = dict(other)
             for key in table.keys() | old.keys():
-                now = table.get(key)
-                if now == old.get(key):
-                    continue  # not changed here
-                if isinstance(now, list):  # a decision's past checks, only ever added: those of both copies count
-                    theirs_too = other.get(key, [])
-                    both = [*theirs_too, *(check for check in now if check not in theirs_too)]
-                    records[key] = sorted(both, key=lambda check: check["evaluatedAt"])
-                    continue
-                if other.get(key) not in (old.get(key), now):
-                    raise RecordsError(CONFLICT)
+                now, there = table.get(key), other.get(key)
+                if now == old.get(key) or now == there:
+                    continue  # not changed here, or to the same thing
                 if now is None:
-                    records.pop(key, None)
-                else:
+                    if there == old.get(key):
+                        records.pop(key, None)
+                elif there is None or there == old.get(key):
                     records[key] = now
+                elif isinstance(now, list):  # a decision's past checks, only ever added: those of both copies count
+                    both = [*there, *(check for check in now if check not in there)]
+                    records[key] = sorted(both, key=lambda check: check["evaluatedAt"])
+                elif (settled := _both_changed(name, now, there)) is not None:
+                    records[key] = settled
+                else:
+                    overruled.add(key)
             # The engine reads evidence oldest first, and the ids sort by the time they were made.
             result[name] = dict(sorted(records.items()))
-    return result
+    # An answer that gave way must not be shown as the one that counts.
+    for key, answer in list(result.get("approvals", {}).items()):
+        if answer["proposalId"] in overruled and key not in theirs["approvals"]:
+            del result["approvals"][key]
+    _drop_asked_twice(result, theirs)
+    return result, len(overruled)
 
 
 class Records:
@@ -286,6 +332,14 @@ class Records:
         self.changing = asyncio.Lock()  # held while a tool changes the ledger, and while a save copies or merges it
         self.kept = store.kept if store else "memory"
         self.save_failed = False
+        self.overruled = 0  # changes made here that gave way to what another copy had stored first
+
+    async def keep_trying(self) -> None:
+        """Runs until it is cancelled: a save that failed is made up for even when nobody changes anything."""
+        while True:
+            await self._sleep(RETRY_SECONDS)
+            if self.save_failed:
+                await self.save()
 
     async def load(self) -> None:
         """Take over what is kept. Raises when there is something that cannot be used: the appliance must not start."""
@@ -324,14 +378,19 @@ class Records:
                 return
             self.save_failed = False
 
+    def _content(self) -> bytes:
+        return json.dumps(self._ledger.dump(), separators=(",", ":")).encode()
+
     async def _save_once(self, store: Store) -> bool:
         """False when another copy wrote first: its records are merged in by then, and the save is tried again."""
         if self._behind:
             await self._take_in_the_other_copy(store)
         async with self.changing:
             self._ledger.prune(datetime.now(UTC))
-            # Off the event loop: this can be megabytes.
-            content = await asyncio.to_thread(lambda: json.dumps(self._ledger.dump(), separators=(",", ":")).encode())
+            content = await asyncio.to_thread(self._content)  # off the event loop: this can be megabytes
+            if len(content) > MAX_RECORDS_BYTES:  # then without the week that expired evidence is kept for looking back
+                self._ledger.prune(datetime.now(UTC), keep_expired=timedelta(0))
+                content = await asyncio.to_thread(self._content)
         if content == self._stored:
             return True
         if len(content) > MAX_RECORDS_BYTES:
@@ -365,6 +424,10 @@ class Records:
         else:
             base = json.loads(self._stored) if self._stored else InMemoryLedger().dump()
         async with self.changing:  # no await in here, so nothing changes between the copy and the load
-            self._ledger.load(merged(base, self._ledger.dump(), theirs))
+            both, overruled = merged(base, self._ledger.dump(), theirs)
+            self._ledger.load(both)
             self._stored = content
             self._behind = False
+        if overruled:
+            self.overruled += overruled
+            logs.log_event(logs.Word.RECORDS_SAVED, status=logs.Word.RECORDS_CONFLICT, records=overruled, error=True)

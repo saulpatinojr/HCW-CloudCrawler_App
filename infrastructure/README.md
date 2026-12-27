@@ -53,7 +53,9 @@ Both are off until you turn them on, in `terraform/appliance-azure/terraform.tfv
   account to the resource group. The account has no key; only the appliance's own identity can read or write the one
   container the records are in. Older versions stay for a week, in case something has to be undone.
   The records made before you turn it on were in memory only, so the restart that turns it on starts with none.
-  **Turning it off again deletes the account and the records in it.**
+  **Turning it off again deletes the account and the records in it.** So does changing `environment`, `location`,
+  `location_short` or `tenant_id`, because the account is named after them. Save your decisions to files on the web
+  page first (Decisions, "Save to a file").
 - `read_every_hours = 12` reads your subscriptions every 12 hours and checks every accepted decision. What was read
   counts for 24 hours, so choose less than 24.
 

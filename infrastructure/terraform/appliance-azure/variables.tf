@@ -134,7 +134,7 @@ variable "appliance_allowed_ip_ranges" {
 
 variable "keep_records" {
   type        = bool
-  description = "true keeps the appliance's records (decisions, answers, findings, redacted evidence) in a storage account, so a restart or an update does not lose them. false (the default) keeps them in memory only. Going back from true to false deletes the storage account and the records in it."
+  description = "true keeps the appliance's records (decisions, answers, findings, redacted evidence) in a storage account, so a restart or an update does not lose them. false (the default) keeps them in memory only. Going back from true to false deletes the storage account and the records in it, and so does changing environment, location, location_short or tenant_id, because the account is named after them. Save your decisions to files on the web page first."
   default     = false
 }
 

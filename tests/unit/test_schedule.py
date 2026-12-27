@@ -48,19 +48,25 @@ def ledger(made_decision, observations_decision) -> InMemoryLedger:
 def test_the_first_read_waits_only_when_the_newest_one_is_recent(host):
     now = datetime.now(UTC)
     ledger = InMemoryLedger()
-    assert schedule.first_wait(ledger, SIX_HOURS, now) == timedelta(0)
+
+    def wait(*others: str) -> timedelta:
+        return schedule.first_wait(ledger, (SUBSCRIPTION, *others), SIX_HOURS, now)
+
+    assert wait() == timedelta(0)
 
     async def read(at: datetime) -> None:
         await collect(host, ledger, subscription_id=SUBSCRIPTION, now=at)
 
     asyncio.run(read(now - timedelta(hours=7)))
-    assert schedule.first_wait(ledger, SIX_HOURS, now) == timedelta(0)
+    assert wait() == timedelta(0)
     asyncio.run(read(now - timedelta(hours=2)))
-    assert timedelta(hours=3, minutes=59) < schedule.first_wait(ledger, SIX_HOURS, now) <= timedelta(hours=4, minutes=1)
+    assert timedelta(hours=3, minutes=59) < wait() <= timedelta(hours=4, minutes=1)
+    # an update came while the second of two subscriptions was still to be read: it does not wait for the first
+    assert wait("00000000-0000-0000-0000-000000000004") == timedelta(0)
     # evidence a person handed in is not a read of Azure
     for key, record in ledger.evidence.items():
         ledger.evidence[key] = record.model_copy(update={"collectionRunId": None})
-    assert schedule.first_wait(ledger, SIX_HOURS, now) == timedelta(0)
+    assert wait() == timedelta(0)
 
 
 def test_a_round_reads_checks_accepted_decisions_and_saves(ledger, host, tmp_path, monkeypatch, capsys):
@@ -129,6 +135,28 @@ def test_a_round_that_fails_is_logged_and_the_next_one_goes_on(ledger, host, mon
     assert "do-not-repeat-me" not in out and "no address here" not in out
 
 
+def test_decisions_are_checked_though_azure_could_not_be_read(ledger, host):
+    """Otherwise the last verdicts would stand on readings that ran out."""
+
+    class Down(RecordedAzureMcpHost):
+        async def __aenter__(self):
+            raise HostError("server_unreachable", "no address here")
+
+    async def run() -> None:
+        settings, records, reading = Settings.from_env(ENV), Records(ledger), asyncio.Lock()
+        assert await schedule.read_once(settings, ledger, host, records, reading) is True
+        [accepted] = ledger.list_decisions(status="accepted")
+        assert ledger.evaluations[accepted.decisionId][-1].summary.supported
+        for key, record in ledger.evidence.items():
+            ledger.evidence[key] = record.model_copy(update={"expiresAt": datetime.now(UTC)})
+        with pytest.raises(HostError):
+            await schedule.read_once(settings, ledger, Down(recordings=host.recordings), records, reading)
+        last = ledger.evaluations[accepted.decisionId][-1].summary
+        assert (last.supported, last.contradicted) == (0, 0) and last.unknown
+
+    asyncio.run(run())
+
+
 def test_a_read_by_hand_and_a_timed_one_never_run_at_once(ledger, host):
     async def run() -> None:
         going, go_on = asyncio.Event(), asyncio.Event()
@@ -169,7 +197,8 @@ def test_a_read_by_hand_and_a_timed_one_never_run_at_once(ledger, host):
             go_on.set()
             assert not (await hand).is_error
             await timed
-            assert len(ledger.evidence) == 30
+            # the newest answer to each question, and what the last two checks cite of the ones before
+            assert len({e.collectionRunId for e in ledger.evidence.values()}) > 1 and len(ledger.evidence) == 13
 
     asyncio.run(run())
 

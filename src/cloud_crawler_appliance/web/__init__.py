@@ -7,6 +7,7 @@ no second way in. The token stays in the page's memory: it is never stored by th
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
@@ -54,9 +55,10 @@ def _headers(settings: Settings) -> dict[str, str]:
     }
 
 
-def add_web_page(app: FastAPI, settings: Settings, *, can_read: bool, kept: str) -> None:
+def add_web_page(app: FastAPI, settings: Settings, *, can_read: bool, kept: str, timed: dict[str, Any]) -> None:
     """`can_read`: whether there is an Azure MCP host, so whether "Read Azure now" can work. `kept`: where the records
-    are, in the word /api/health uses."""
+    are, in the word /api/health uses. `timed`: when the last timed read ended and whether it got everything, as
+    schedule.py updates it; empty before the first."""
     headers = _headers(settings)
 
     def serve(name: str):
@@ -97,6 +99,7 @@ def add_web_page(app: FastAPI, settings: Settings, *, can_read: bool, kept: str)
             "subscriptions": list(settings.web_subscription_ids),
             "canRead": can_read,
             "readEveryHours": settings.read_every_hours,
+            "lastTimedRead": timed or None,
             "kept": kept,
             "evidenceTtlHours": settings.evidence_ttl_hours,
             "version": __version__,

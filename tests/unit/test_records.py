@@ -7,21 +7,32 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx2
 import pytest
+from cloud_crawler_core.ingest import ingest
 from cloud_crawler_core.ledger import InMemoryLedger
-from cloud_crawler_core.models import DecisionRecord
+from cloud_crawler_core.models import (
+    DecisionRecord,
+    EvidenceClass,
+    EvidenceKind,
+    ScopeKind,
+    SourceProvenance,
+    SourceType,
+    Subject,
+)
 from fastapi.testclient import TestClient
 from hosted_fakes import FAKE_IDENTITY_CLIENT_ID, FAKE_TOKEN, FAKE_TOKEN_2
 from mcp.client import Client
+from mcp.server.mcpserver.exceptions import ToolError
 
 from cloud_crawler_appliance import records as module
 from cloud_crawler_appliance.api import create_app
 from cloud_crawler_appliance.config import Settings
 from cloud_crawler_appliance.mcp_host.identity import ManagedIdentityTokens
-from cloud_crawler_appliance.mcp_server import build_mcp_server
+from cloud_crawler_appliance.mcp_server import build_mcp_server, evaluate
 from cloud_crawler_appliance.records import BlobRecords, FileRecords, Records, RecordsError, merged, store_for
 from cloud_crawler_appliance.security import logging as logs
 
@@ -110,6 +121,18 @@ async def no_wait(_: float) -> None:
 
 def titles(content: bytes | None) -> set[str]:
     return {d["title"] for d in json.loads(content or b"{}")["decisions"].values()}
+
+
+def add_export(ledger: InMemoryLedger, payload: dict) -> str:
+    record = ingest(
+        kind=EvidenceKind.ARG_EXPORT,
+        evidence_class=EvidenceClass.IMPORTED,
+        payload=payload,
+        subject=Subject(scope=ScopeKind.SUBSCRIPTION),
+        provenance=SourceProvenance(sourceType=SourceType.UPLOAD),
+        authenticated=False,
+    )
+    return ledger.add_evidence(record).evidenceId
 
 
 async def started(store) -> tuple[InMemoryLedger, Records]:
@@ -327,6 +350,84 @@ def test_a_failed_save_is_shown_keeps_the_change_and_is_made_up_for(blob, blob_s
         assert private not in lines
 
 
+def test_who_made_the_change_is_told_that_it_is_not_saved_yet(blob, blob_store, sample_decision):
+    async def run() -> None:
+        ledger, records = await started(blob_store())
+        async with Client(build_mcp_server(ledger, records=records)) as client:
+            blob.plan = [503]
+            for says in (True, False):
+                answer = await client.call_tool("adr_create", {"decision": sample_decision})
+                assert not answer.is_error and answer.structured_content["decisionId"]
+                assert any("Not saved yet" in part.text for part in answer.content) is says
+
+    asyncio.run(run())
+
+
+def test_a_failed_save_is_made_up_for_though_nobody_changes_anything(blob, blob_store, decision):
+    async def run() -> None:
+        waits: list[float] = []
+
+        async def sleep(seconds: float) -> None:
+            waits.append(seconds)
+            if len(waits) == 4:
+                raise asyncio.CancelledError
+
+        ledger = InMemoryLedger()
+        records = Records(ledger, blob_store(), sleep=sleep)
+        await records.load()
+        ledger.add_decision(decision("one"))
+        blob.plan = [503, 503]
+        await records.save()
+        before = len(blob.requests)
+        with pytest.raises(asyncio.CancelledError):
+            await records.keep_trying()
+        assert waits == [module.RETRY_SECONDS] * 4 and titles(blob.content) == {"one"} and not records.save_failed
+        assert len(blob.requests) == before + 2, "once it is saved, there is nothing left to try"
+
+    asyncio.run(run())
+
+
+def test_what_could_not_be_written_and_read_back_is_refused_at_the_door(blob, blob_store, sample_decision):
+    deep: object = 1
+    for _ in range(300):
+        deep = [deep]
+    claim = sample_decision["claims"][0]
+
+    async def run() -> None:
+        ledger, records = await started(blob_store())
+        server = build_mcp_server(ledger, records=records)
+        for value, fine in ((deep, False), ([[[1]] * 9] * 9, True)):
+            spoiled = {**claim, "parameters": {"unknown": value}}
+            try:
+                await server.call_tool("adr_create", {"decision": {**sample_decision, "claims": [spoiled]}})
+            except ToolError as exc:
+                assert not fine and "nested too deep" in str(exc) and not ledger.decisions
+            else:
+                assert fine
+            await records.save()
+            assert not records.save_failed
+
+    asyncio.run(run())
+
+
+def test_expired_evidence_makes_room_before_a_save_is_given_up(tmp_path, decision, sample_export, monkeypatch):
+    path = tmp_path / "records.json"
+
+    async def run() -> None:
+        ledger, records = await started(FileRecords(str(path)))
+        ledger.add_decision(decision("one"))
+        await records.save()
+        monkeypatch.setattr(module, "MAX_RECORDS_BYTES", len(path.read_bytes()) + 1000)
+        evidence_id = add_export(ledger, sample_export)
+        ledger.evidence[evidence_id] = ledger.evidence[evidence_id].model_copy(
+            update={"expiresAt": datetime.now(UTC) - timedelta(hours=1)}
+        )
+        await records.save()
+        assert not records.save_failed and not ledger.evidence and titles(path.read_bytes()) == {"one"}
+
+    asyncio.run(run())
+
+
 def test_what_could_not_be_saved_is_tried_once_more_at_shutdown(tmp_path, decision, monkeypatch):
     path = tmp_path / "records.json"
     ledger = InMemoryLedger()
@@ -403,7 +504,7 @@ def test_two_copies_add_to_each_other(places, decision):
     asyncio.run(run())
 
 
-def test_the_same_record_changed_by_both_is_never_overwritten(places, decision, capsys):
+def test_when_people_changed_the_same_record_in_both_the_first_one_stored_stands(places, decision, capsys):
     record = decision("one")
 
     async def run() -> None:
@@ -414,18 +515,85 @@ def test_the_same_record_changed_by_both_is_never_overwritten(places, decision, 
         for ledger, title in ((first, "what the first says"), (second, "what the second says")):
             ledger.decisions[record.decisionId] = record.model_copy(update={"title": title})
         await first_records.save()
+        second.add_decision(decision("something else"))
         await second_records.save()
-        assert second_records.save_failed and second.decisions[record.decisionId].title == "what the second says"
-        assert not first_records.save_failed
+        # it is said, the first one counts, and nothing else is held up by it
+        assert (second_records.overruled, second_records.save_failed, first_records.overruled) == (1, False, 0)
+        assert second.decisions[record.decisionId].title == "what the first says"
+        second.add_decision(decision("later"))
+        await second_records.save()
         kept, _ = await started(places())
-        assert kept.decisions[record.decisionId].title == "what the first says"
-        await second_records.save()  # and it stays that way
-        assert second_records.save_failed
-        kept, _ = await started(places())
-        assert kept.decisions[record.decisionId].title == "what the first says"
+        assert {d.title for d in kept.decisions.values()} == {"what the first says", "something else", "later"}
 
     asyncio.run(run())
     assert '"records_conflict"' in capsys.readouterr().err
+
+
+def test_both_copies_checking_the_same_decision_never_stops_the_saving(places, decision, sample_export):
+    """An update runs the old and the new copy side by side, and each check rewrites what is open."""
+    record = decision("one")
+    export = json.dumps(sample_export)
+
+    def check(ledger: InMemoryLedger):
+        return evaluate(ledger, ledger.get_decision(record.decisionId))
+
+    async def run() -> None:
+        old, old_records = await started(places())
+        old.add_decision(record)
+        add_export(old, json.loads(export))
+        await old_records.save()
+        new, new_records = await started(places())
+        for _ in range(3):  # the first time each opens a contradiction and a review of its own, later both update them
+            assert check(old).summary.contradicted and check(new).summary.contradicted
+            await old_records.save()
+            new.add_decision(decision("unrelated"))
+            await new_records.save()
+            assert not new_records.save_failed and new_records.overruled == 0
+        kept, _ = await started(places())
+        assert len(kept.decisions) == 4 and len(kept.evaluations[record.decisionId]) == 6
+        open_now = [(c.claimId, c.resourceId) for c in kept.open_contradictions()]
+        assert open_now and len(open_now) == len(set(open_now)), "one contradiction, not one for each copy"
+        assert len(kept.open_proposals()) == 1
+
+    asyncio.run(run())
+
+
+def test_a_persons_answer_counts_for_more_than_a_check_in_the_other_copy():
+    def proposal(status: str, by: str = "") -> dict:
+        return {"proposalId": "p", "decisionId": "d", "kind": "k", "claimIds": ["c"], "status": status, "by": by}
+
+    def both(mine: dict, theirs: dict) -> tuple[dict, dict, int]:
+        def side(record: dict, answer: str) -> dict:
+            approvals = {answer: {"proposalId": "p"}} if record["status"] in ("approved", "rejected") else {}
+            return {"proposals": {"p": record}, "approvals": approvals, "evaluatedProposals": ["p"]}
+
+        base = {"proposals": {"p": proposal("open")}, "approvals": {}, "evaluatedProposals": ["p"]}
+        result, overruled = merged(base, side(mine, "mine"), side(theirs, "theirs"))
+        return result["proposals"]["p"], result["approvals"], overruled
+
+    updated = proposal("open", "x")
+    approved, rejected, closed = map(proposal, ("approved", "rejected", "expired"))
+    for weaker, stronger in ((updated, approved), (updated, closed), (closed, rejected)):
+        assert both(weaker, stronger)[0] == both(stronger, weaker)[0] == stronger
+    assert both(proposal("open", "mine"), proposal("open", "theirs"))[0]["by"] == "mine"
+    assert both(approved, rejected) == (
+        rejected,
+        {"theirs": {"proposalId": "p"}},
+        1,
+    )  # the answer that gave way is gone
+
+
+def test_of_two_states_of_a_contradiction_closed_counts_and_then_the_later_check():
+    def state(seen: int, closed: int | None = None) -> dict:
+        return {"claimId": "c", "resourceId": "r", "lastSeenAt": f"2026-12-26T0{seen}:00:00Z", "resolvedAt": closed}
+
+    def both(mine: dict, theirs: dict) -> dict:
+        return merged({"contradictions": {"x": state(1)}}, *({"contradictions": {"x": s}} for s in (mine, theirs)))[0][
+            "contradictions"
+        ]["x"]
+
+    assert both(state(3), state(2)) == both(state(2), state(3)) == state(3)
+    assert both(state(3), state(1, 2)) == both(state(1, 2), state(3)) == state(1, 2)
 
 
 def test_a_write_whose_answer_was_lost_is_recognised_as_its_own(blob, blob_store, decision):
@@ -488,19 +656,19 @@ def test_both_copies_past_checks_of_one_decision_are_kept_in_order():
     first, here, there = ({"evaluatedAt": f"2026-12-26T0{hour}:00:00Z"} for hour in (1, 3, 2))
     result = merged({"evaluations": {"dec_1": [first]}}, {"evaluations": {"dec_1": [first, here]}},
                     {"evaluations": {"dec_1": [first, there]}})  # fmt: skip
-    assert result == {"evaluations": {"dec_1": [first, there, here]}}
+    assert result == ({"evaluations": {"dec_1": [first, there, here]}}, 0)
 
 
 def test_merging_carries_removals_and_keeps_the_order_of_time():
     base = {"schemaVersion": "1", "evidence": {"ev_1": 1, "ev_2": 1}, "evaluatedProposals": ["p1"]}
     mine = {"schemaVersion": "1", "evidence": {"ev_2": 1, "ev_4": 1}, "evaluatedProposals": ["p1", "p3"]}
     theirs = {"schemaVersion": "1", "evidence": {"ev_1": 1, "ev_2": 1, "ev_3": 1}, "evaluatedProposals": ["p1", "p2"]}
-    result = merged(base, mine, theirs)
+    result, _ = merged(base, mine, theirs)
     assert list(result["evidence"]) == ["ev_2", "ev_3", "ev_4"]
     assert result["evaluatedProposals"] == ["p1", "p2", "p3"]
     # removed here and changed there: also two answers
-    with pytest.raises(RecordsError):
-        merged(base, mine, {**theirs, "evidence": {"ev_1": 9}})
+    # removed here, but changed by the other copy: it stays
+    assert merged(base, mine, {**theirs, "evidence": {"ev_1": 9}})[0]["evidence"]["ev_1"] == 9
 
 
 # ------------------------------------------------------------------------------------------------------ settings

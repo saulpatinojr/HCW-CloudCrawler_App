@@ -30,6 +30,7 @@ def test_health_is_flat(client):
         "openProposals": 0,
         "kept": "memory",
         "saveFailed": False,
+        "changesOverruled": 0,
     }
     assert body["limits"]["maxRows"] == 5000
 

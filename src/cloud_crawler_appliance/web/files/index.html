@@ -33,7 +33,8 @@
 
 <main class="page">
 <div class="notices"><p id="problem" class="note bad" role="alert" hidden></p><p id="done" class="note ok" role="status" hidden></p>
-<p id="unsaved" class="note bad" role="alert" hidden>The last change is not saved yet: the place the records are kept in did not take it. The app tries again at the next change. Until then a restart would lose it, so save your decisions to a file.</p></div>
+<p id="unsaved" class="note bad" role="alert" hidden>The last change is not saved yet: the place the records are kept in did not take it. The app tries again every minute. Until it succeeds a restart would lose the change, so save your decisions to a file.</p>
+<p id="overruled" class="note bad" role="alert" hidden>Two copies of the app ran at once, as happens during an update, and people changed the same decision or review in both. The change that was stored first counts. Check that your decisions and reviews are as you want them.</p></div>
 
 <section id="overview">
 <div class="head">

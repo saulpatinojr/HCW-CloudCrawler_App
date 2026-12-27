@@ -16,7 +16,9 @@ from cloud_crawler_core.models import (
     ApprovalDecision,
     EvidenceClass,
     EvidenceKind,
+    ProposalKind,
     ProposalStatus,
+    ReviewProposal,
     ScopeKind,
     SourceProvenance,
     SourceType,
@@ -170,3 +172,46 @@ def test_pruning_a_full_ledger_at_once_changes_nothing(full, now):
     before = full.dump()
     full.prune(now)
     assert full.dump() == before
+
+
+def test_a_reading_that_a_later_one_answered_again_goes_unless_something_cites_it(decision, now):
+    ledger = InMemoryLedger()
+    ledger.add_decision(decision)
+
+    def read(hours: int, *, cut: bool = False) -> str:
+        record = ingest(
+            kind=EvidenceKind.AZURE_MCP_RESULT,
+            evidence_class=EvidenceClass.OBSERVED,
+            payload={"resources": [], "areResultsTruncated": cut},
+            subject=Subject(scope=ScopeKind.SUBSCRIPTION, subscriptionId="00000000-0000-0000-0000-000000000001"),
+            provenance=SourceProvenance(sourceType=SourceType.AZURE_MCP, tool="group_resource_list"),
+            authenticated=True,
+            now=now + timedelta(hours=hours),
+            collection_run_id=f"run_{hours}",
+        )
+        return ledger.add_evidence(record).evidenceId
+
+    for hours in range(8 * 24):  # a week and a day of hourly readings
+        newest = read(hours)
+        ledger.prune(now + timedelta(hours=hours))
+    assert set(ledger.evidence) == {newest}
+    partial = read(200, cut=True)
+    ledger.prune(now + timedelta(hours=200))
+    assert set(ledger.evidence) == {newest, partial}, "one that was cut short replaces nothing"
+    export = add_export(ledger, {"data": []}, now)
+    [proposal] = [
+        ReviewProposal(
+            proposalId=new_id("proposal"),
+            kind=ProposalKind.CONTRADICTION,
+            decisionId=decision.decisionId,
+            evidenceIds=[newest],
+            title="t",
+            rationale="r",
+            status=ProposalStatus.APPROVED,
+            createdAt=now,
+        )
+    ]
+    ledger.proposals[proposal.proposalId] = proposal
+    last = read(201)
+    ledger.prune(now + timedelta(hours=201), keep_expired=timedelta(days=60))
+    assert set(ledger.evidence) == {newest, export, last}, "what an answer was given on stays as long as before"
