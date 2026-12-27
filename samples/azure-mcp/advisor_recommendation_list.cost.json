@@ -1,0 +1,47 @@
+{
+  "tool": "advisor_recommendation_list",
+  "arguments": {
+    "subscription": "00000000-0000-0000-0000-000000000001",
+    "category": "Cost",
+    "status": "New",
+    "top": 100
+  },
+  "serverInfo": {
+    "name": "Azure MCP Server",
+    "version": "3.0.0+6369a8a7a9822e804f4986f67619dfcd28fc815b"
+  },
+  "protocolVersion": "2026-07-28",
+  "content": "1 recommendations",
+  "structuredContent": {
+    "recommendations": [
+      {
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-hcw-sample-prod/providers/Microsoft.Cache/Redis/hcw-sample-redis-01/providers/Microsoft.Advisor/recommendations/00000000-0000-0000-0000-000000000045",
+        "name": "00000000-0000-0000-0000-000000000045",
+        "type": "Microsoft.Advisor/recommendations",
+        "properties": {
+          "category": "Cost",
+          "impact": "Medium",
+          "impactedField": "Microsoft.Cache/Redis",
+          "impactedValue": "hcw-sample-redis-01",
+          "recommendationStatus": "New",
+          "lastUpdated": "2026-10-20T06:00:00+00:00",
+          "recommendationTypeId": "00000000-0000-0000-0000-000000000025",
+          "shortDescription": {
+            "problem": "Right-size this cache",
+            "solution": "Move the cache to a smaller size"
+          },
+          "description": "The cache used less than a tenth of its memory over the last 30 days.",
+          "potentialBenefits": "Lower monthly cost",
+          "learnMoreLink": "https://learn.microsoft.com/azure/advisor/advisor-overview",
+          "resourceMetadata": {
+            "resourceId": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-hcw-sample-prod/providers/Microsoft.Cache/Redis/hcw-sample-redis-01"
+          },
+          "extendedProperties": {
+            "recommendationSubCategory": "EfficiencyOptimization"
+          }
+        }
+      }
+    ],
+    "areResultsTruncated": false
+  }
+}

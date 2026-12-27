@@ -69,16 +69,16 @@ def _question(record: Evidence) -> tuple:
     )
 
 
-def _cut_short(record: Evidence) -> bool:
+def cut_short(record: Evidence) -> bool:
     return isinstance(record.payload, dict) and record.payload.get("truncated") is True
 
 
-def _current(evidence: list[Evidence]) -> list[Evidence]:
+def current_records(evidence: list[Evidence]) -> list[Evidence]:
     """Without the collection-run records a later run answered again. Records handed in by hand are all kept, and an
     answer that was cut short replaces nothing: what it leaves out may still be there."""
     newest: dict[tuple, Evidence] = {}
     for record in evidence:
-        if record.collectionRunId is None or _cut_short(record):
+        if record.collectionRunId is None or cut_short(record):
             continue
         held = newest.get(_question(record))
         if held is None or record.retrievedAt >= held.retrievedAt:
@@ -88,16 +88,17 @@ def _current(evidence: list[Evidence]) -> list[Evidence]:
         if record.collectionRunId is None:
             return True
         held = newest.get(_question(record))
-        return held is None or held is record or (_cut_short(record) and record.retrievedAt > held.retrievedAt)
+        return held is None or held is record or (cut_short(record) and record.retrievedAt > held.retrievedAt)
 
     return [r for r in evidence if speaks(r)]
 
 
 def _covers(record: Evidence, allowed: dict[str, str | None]) -> bool:
     """Did the query leave room for the rows a claim asks about? `allowed` names the filters that do, each with the only
-    value it may have (None: any). A record that kept no parameters is taken as unfiltered."""
+    value it may have (None: any). `top` only limits how many rows come back, and a record says when it was cut short. A
+    record that kept no parameters is taken as unfiltered."""
     return all(
-        name == "subscription" or (name in allowed and allowed[name] in (None, value))
+        name in ("subscription", "top") or (name in allowed and allowed[name] in (None, value))
         for name, value in record.provenance.parametersRedacted.items()
     )
 
@@ -147,13 +148,13 @@ def _read(
     rows: dict[Any, tuple[dict[str, Any], str]] = {}
     evidence_ids: list[str] = []
     answered: set[str] = set()
-    for record in sorted(_current(evidence), key=lambda r: r.retrievedAt):
+    for record in sorted(current_records(evidence), key=lambda r: r.retrievedAt):
         parsed = observations_of(record)
         if parsed is None or parsed[0] != tool:
             continue
         own = (record.subject.subscriptionId or "").lower()
         spoken_for = {own} if own else ({r.get("subscriptionId") or "" for r in parsed[1]} or needed)
-        if covers(record) and not _cut_short(record) and (not needed or spoken_for & needed):
+        if covers(record) and not cut_short(record) and (not needed or spoken_for & needed):
             evidence_ids.append(record.evidenceId)
             answered |= spoken_for
         for row in parsed[1]:
@@ -177,6 +178,7 @@ def _positive_int(parameters: dict[str, Any], name: str) -> None:
 class AdvisorFindings(EvidenceDetector):
     detector_id = "advisor-findings"
     question = "Are there open Advisor recommendations of the claimed category and impact in scope?"
+    parameters = ("category", "impact")
     tools = (ADVISOR_LIST,)
 
     def validate_claim(self, claim: Claim) -> None:
@@ -273,6 +275,7 @@ def _parse_date(value: Any) -> date | None:
 class RetirementExposure(EvidenceDetector):
     detector_id = "retirement-exposure"
     question = "Does a resource in scope depend on a service retiring within the claimed window?"
+    parameters = ("withinDays",)
     tools = (ADVISOR_LIST,)
 
     def validate_claim(self, claim: Claim) -> None:
@@ -361,6 +364,7 @@ class RetirementExposure(EvidenceDetector):
 class PolicyAssignmentPresent(EvidenceDetector):
     detector_id = "policy-assignment-present"
     question = "Is the declared policy definition or initiative assigned at the scope?"
+    parameters = ("policyDefinitionId", "scope", "enforcementMode")
     tools = (POLICY_LIST,)
 
     def validate_claim(self, claim: Claim) -> None:

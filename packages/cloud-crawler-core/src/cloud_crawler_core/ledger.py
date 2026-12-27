@@ -11,13 +11,18 @@ from cloud_crawler_core.models import (
     Contradiction,
     ContradictionResolution,
     DecisionRecord,
+    DecisionStatus,
     DriftFinding,
     DriftResult,
+    Evaluation,
     Evidence,
     EvidenceKind,
+    ProposalStatus,
     ReviewProposal,
     Verdict,
 )
+
+KEPT_EVALUATIONS = 400  # for each decision: a year of daily checks
 
 
 class NotFound(KeyError):
@@ -32,6 +37,7 @@ class InMemoryLedger:
         self.contradictions: dict[str, Contradiction] = {}
         self.proposals: dict[str, ReviewProposal] = {}
         self.approvals: dict[str, Approval] = {}
+        self.evaluations: dict[str, list[Evaluation]] = {}  # decision id -> its past checks, oldest first
         self._evaluated_proposals: set[str] = set()  # those `record` stored, as opposed to handed in
 
     # decisions
@@ -53,6 +59,25 @@ class InMemoryLedger:
         self.get_decision(decision.decisionId)
         self.decisions[decision.decisionId] = decision
         return decision
+
+    def close_decision(
+        self, decision_id: str, status: DecisionStatus, *, now: datetime, superseded_by: str | None = None
+    ) -> DecisionRecord:
+        """Take a decision out of use. What was open because of it is closed too: nobody has to answer a review about
+        a rule that no longer applies."""
+        decision = self.get_decision(decision_id)
+        closed = self.update_decision(
+            decision.model_copy(
+                update={"status": status, "version": decision.version + 1, "supersededBy": superseded_by}
+            )
+        )
+        for contradiction in self.open_contradictions(decision_id):
+            self.contradictions[contradiction.contradictionId] = contradiction.model_copy(
+                update={"resolvedAt": now, "resolution": ContradictionResolution.DECISION_CHANGED}
+            )
+        for proposal in self.open_proposals(decision_id):
+            self.update_proposal(proposal.model_copy(update={"status": ProposalStatus.EXPIRED}))
+        return closed
 
     # evidence
     def add_evidence(self, evidence: Evidence) -> Evidence:
@@ -88,6 +113,9 @@ class InMemoryLedger:
         earlier evaluation of the same claim is brought up to date, not opened a second time."""
         for finding in result.findings:
             self.findings[finding.findingId] = finding
+        past = self.evaluations.setdefault(result.decisionId, [])
+        past.append(Evaluation(evaluatedAt=result.evaluatedAt, summary=result.summary))
+        del past[:-KEPT_EVALUATIONS]
         existing = {(c.claimId, c.resourceId): c for c in self.contradictions.values() if c.resolvedAt is None}
         for finding in result.findings:
             key = (finding.claimId, finding.resourceId)

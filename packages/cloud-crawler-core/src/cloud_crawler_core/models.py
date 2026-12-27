@@ -189,6 +189,9 @@ class AdvisorRecommendationRow(StrictModel):
     solution: str | None = None
     dismissReason: str | None = None
     lastUpdated: str | None = None
+    description: str | None = Field(default=None, description="Advisor's longer explanation")
+    benefits: str | None = Field(default=None, description="from potentialBenefits")
+    learnMoreLink: str | None = None
 
 
 class PolicyAssignmentRow(StrictModel):
@@ -208,6 +211,17 @@ class SubscriptionRow(StrictModel):
     displayName: str | None = None
     state: str | None = None
     tenantId: str | None = None
+
+
+class ListedResourceRow(StrictModel):
+    """One row of `group_resource_list`: what a resource is called, what it is and where. Nothing about its settings."""
+
+    id: str
+    type: str
+    name: str
+    location: str | None = None
+    resourceGroup: str | None = None
+    subscriptionId: str | None = None
 
 
 class ResourceGroupRow(StrictModel):
@@ -467,6 +481,13 @@ class DriftSummary(StrictModel):
     coverage: float | None = Field(
         default=None, description="observed / (observed + unknown), 0-1; None when nothing evaluated"
     )
+
+
+class Evaluation(StrictModel):
+    """One past check of a decision: when, and how it came out. Kept after the findings themselves are gone."""
+
+    evaluatedAt: datetime
+    summary: DriftSummary
 
 
 class DriftResult(StrictModel):

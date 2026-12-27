@@ -32,6 +32,7 @@ from cloud_crawler_core.normalize import (
     parse_terraform_plan,
     parse_terraform_state,
 )
+from cloud_crawler_core.normalize.azure_mcp import GROUP_RESOURCE_LIST
 from cloud_crawler_core.redaction import redact_payload
 
 UNAUTHENTICATED_CAP = 0.74
@@ -174,6 +175,15 @@ def resources_of(evidence: Evidence) -> list[NormalizedResource]:
     if evidence.kind in TERRAFORM_KINDS and "terraform" not in evidence.payload:
         return []  # the unread document an engine stored before these kinds were normalised: it holds no rows
     return [NormalizedResource.model_validate(row) for row in evidence.payload.get("resources", [])]
+
+
+def listed_resources_of(evidence: Evidence) -> list[NormalizedResource]:
+    """The resources of a `group_resource_list` result. The list says what exists and where, nothing about settings, so
+    only a detector marked `from_list` may read these rows (the drift engine sees to it)."""
+    parsed = observations_of(evidence)
+    if parsed is None or parsed[0] != GROUP_RESOURCE_LIST:
+        return []
+    return [NormalizedResource(**row, notCarried=["identity", "tags", "zones"]) for row in parsed[1]]
 
 
 def observations_of(evidence: Evidence) -> tuple[str, list[dict[str, Any]]] | None:

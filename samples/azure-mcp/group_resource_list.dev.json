@@ -1,0 +1,23 @@
+{
+  "tool": "group_resource_list",
+  "arguments": {
+    "subscription": "00000000-0000-0000-0000-000000000001",
+    "resource-group": "rg-hcw-sample-dev"
+  },
+  "serverInfo": {
+    "name": "Azure MCP Server",
+    "version": "3.0.0+6369a8a7a9822e804f4986f67619dfcd28fc815b"
+  },
+  "protocolVersion": "2026-07-28",
+  "content": "1 resources",
+  "structuredContent": {
+    "resources": [
+      {
+        "name": "hcwsamplestdev01",
+        "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-hcw-sample-dev/providers/Microsoft.Storage/storageAccounts/hcwsamplestdev01",
+        "type": "microsoft.storage/storageaccounts",
+        "location": "centralus"
+      }
+    ]
+  }
+}

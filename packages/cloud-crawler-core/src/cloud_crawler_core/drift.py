@@ -12,9 +12,10 @@ from collections import defaultdict
 from datetime import UTC, datetime
 
 from cloud_crawler_core.detectors import get_detector
-from cloud_crawler_core.detectors.base import EvidenceDetector, tag_of
+from cloud_crawler_core.detectors.azure_observations import current_records, cut_short
+from cloud_crawler_core.detectors.base import Detector, EvidenceDetector, scope_matches, tag_of
 from cloud_crawler_core.ids import new_id
-from cloud_crawler_core.ingest import resources_of
+from cloud_crawler_core.ingest import listed_resources_of, resources_of
 from cloud_crawler_core.models import (
     SEVERITY_WEIGHTS,
     Claim,
@@ -33,6 +34,7 @@ from cloud_crawler_core.models import (
     ReviewProposal,
     Verdict,
 )
+from cloud_crawler_core.normalize.azure_mcp import GROUP_RESOURCE_LIST
 
 DEFAULT_REQUIREMENT = EvidenceRequirement(claimId="", requiredClasses=[EvidenceClass.OBSERVED, EvidenceClass.IMPORTED])
 
@@ -76,6 +78,20 @@ def _rank(evidence: Evidence) -> int:
     return 0 if evidence.kind is EvidenceKind.TF_PLAN else 1
 
 
+def _unanswered(claim: Claim, detector: Detector, reason: str, now: datetime) -> DriftFinding:
+    return DriftFinding(
+        findingId=new_id("finding"),
+        claimId=claim.claimId,
+        decisionId=claim.decisionId,
+        verdict=Verdict.UNKNOWN,
+        expected={claim.expectation.property: claim.expectation.value},
+        unknownReason=reason,
+        detectorId=detector.detector_id,
+        detectorVersion=detector.version,
+        evaluatedAt=now,
+    )
+
+
 def evaluate_decision(
     decision: DecisionRecord,
     evidence: list[Evidence],
@@ -84,6 +100,7 @@ def evaluate_decision(
 ) -> DriftResult:
     now = now or datetime.now(UTC)
     findings: list[DriftFinding] = []
+    lists = [e for e in current_records(evidence) if e.provenance.tool == GROUP_RESOURCE_LIST]
     for claim in decision.claims:
         detector = get_detector(claim.detectorId)
         requirement = _requirement_for(decision, claim)
@@ -113,28 +130,35 @@ def evaluate_decision(
             if rid in resources and resources[rid][0] == 0:
                 del resources[rid]
         unsure = {rid: entry for rid, entry in undecided.items() if rid not in resources and rid not in out_of_scope}
-        if not resources and not unsure:
-            findings.append(
-                DriftFinding(
-                    findingId=new_id("finding"),
-                    claimId=claim.claimId,
-                    decisionId=decision.decisionId,
-                    verdict=Verdict.UNKNOWN,
-                    expected={claim.expectation.property: claim.expectation.value},
-                    unknownReason=(
-                        "no usable evidence in scope (none, expired, or of a class the claim does not accept)"
-                    ),
-                    detectorId=detector.detector_id,
-                    detectorVersion=detector.version,
-                    evaluatedAt=now,
-                )
-            )
+        # What a plain list of resources adds: those nothing above describes. It cannot answer for their settings and
+        # says so, which is how a resource missing from an uploaded export shows up as not known instead of not at all.
+        listed: dict[str, tuple[NormalizedResource, str]] = {}
+        settings_unread: dict[str, tuple[NormalizedResource, str]] = {}
+        incomplete = False
+        for record in (e for e in lists if _usable(e, requirement, now)):
+            incomplete |= cut_short(record) and scope_matches(decision.scope, record.subject.subscriptionId, None)
+            for row in listed_resources_of(record):
+                if row.id in resources or row.id in undecided or row.id in out_of_scope:
+                    continue
+                state = _scope_state(decision, row)
+                if state is None:
+                    unsure[row.id] = (1, row, record.evidenceId)
+                elif state:
+                    (listed if detector.from_list else settings_unread)[row.id] = (row, record.evidenceId)
+        if not (resources or unsure or listed or settings_unread or incomplete):
+            reason = "no usable evidence in scope (none, expired, or of a class the claim does not accept)"
+            findings.append(_unanswered(claim, detector, reason, now))
             continue
         if resources:
             evaluated = detector.evaluate(claim, [row for _, row, _ in resources.values()], evidence_ids=[], now=now)
             for finding in evaluated:
                 if finding.resourceId in resources:
                     finding.evidenceIds = [resources[finding.resourceId][2]]
+            findings.extend(evaluated)
+        if listed:
+            evaluated = detector.evaluate(claim, [row for row, _ in listed.values()], evidence_ids=[], now=now)
+            for finding in evaluated:
+                finding.evidenceIds = [listed[finding.resourceId][1]]
             findings.extend(evaluated)
         for _, row, evidence_id in unsure.values():
             finding = detector.undecided(
@@ -146,6 +170,16 @@ def evaluate_decision(
             )
             if finding is not None:
                 findings.append(finding)
+        for row, evidence_id in settings_unread.values():
+            finding = detector.undecided(
+                claim, row, "only the resource's name, type and region were read", evidence_ids=[evidence_id], now=now
+            )
+            # None: the claim is not about this resource, and evaluating it says exactly that
+            findings.extend(
+                [finding] if finding else detector.evaluate(claim, [row], evidence_ids=[evidence_id], now=now)
+            )
+        if incomplete and detector.from_list:
+            findings.append(_unanswered(claim, detector, "the list of resources was cut short", now))
     contradictions = _contradictions(findings, now)
     proposals = _proposals(decision, findings, contradictions, now)
     return DriftResult(

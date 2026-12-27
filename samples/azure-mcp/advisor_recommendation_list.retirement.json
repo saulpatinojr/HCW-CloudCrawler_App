@@ -1,6 +1,6 @@
 {
   "tool": "advisor_recommendation_list",
-  "arguments": { "subscription": "00000000-0000-0000-0000-000000000001", "sub-category": "ServiceUpgradeAndRetirement", "retirement-date": "*" },
+  "arguments": { "subscription": "00000000-0000-0000-0000-000000000001", "sub-category": "ServiceUpgradeAndRetirement", "retirement-date": "*", "top": 100 },
   "serverInfo": { "name": "Azure MCP Server", "version": "3.0.0+6369a8a7a9822e804f4986f67619dfcd28fc815b" },
   "protocolVersion": "2026-07-28",
   "content": "1 recommendation",

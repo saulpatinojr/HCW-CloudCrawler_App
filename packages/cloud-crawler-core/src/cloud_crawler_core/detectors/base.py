@@ -94,6 +94,8 @@ class Detector:
     readers: dict[str, Reader] = field(default_factory=dict)  # lower-case ARM type (or "*") -> reader
     valued: bool = False  # False: boolean question; True: the reading is a value the expectation compares
     parameter_check: Callable[[dict[str, Any]], str | None] | None = None  # a reason the parameters are wrong
+    from_list: bool = False  # can it answer from a plain list of resources (name, type, region)?
+    parameters: tuple[str, ...] = ()  # the claim parameters it reads
 
     def validate_claim(self, claim: Claim) -> None:
         """Raise ValueError when the claim's expectation or parameters cannot be evaluated by this detector. Called
@@ -263,6 +265,7 @@ class EvidenceDetector:
     detector_id: str = ""
     version: str = "1.0.0"
     question: str = ""
+    parameters: tuple[str, ...] = ()
     tools: tuple[str, ...] = ()  # the Azure MCP tools whose results this detector reads
 
     def validate_claim(self, claim: Claim) -> None:

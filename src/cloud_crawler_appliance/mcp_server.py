@@ -29,7 +29,7 @@ from typing import Any, Literal
 
 import mcp_types as types
 from cloud_crawler_core import __version__ as engine_version
-from cloud_crawler_core.detectors import get_detector
+from cloud_crawler_core.detectors import DETECTORS, Detector, get_detector
 from cloud_crawler_core.drift import evaluate_decision, summarise
 from cloud_crawler_core.hashing import sha256_of, sha256_text
 from cloud_crawler_core.ids import new_id
@@ -48,6 +48,7 @@ from cloud_crawler_core.models import (
     DriftFinding,
     DriftResult,
     DriftSummary,
+    Evaluation,
     Evidence,
     EvidenceClass,
     EvidenceKind,
@@ -65,6 +66,7 @@ from cloud_crawler_core.models import (
     Verdict,
 )
 from cloud_crawler_core.normalize import IngestionError
+from cloud_crawler_core.report import bundle
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, ConfigDict, Field
@@ -83,6 +85,7 @@ INSTRUCTIONS = (
 )
 
 MAX_LIMIT = 200
+IN_USE = (DecisionStatus.DRAFT, DecisionStatus.PROPOSED, DecisionStatus.ACCEPTED)
 Caller = Literal["model", "human"]
 
 
@@ -114,6 +117,9 @@ class DecisionInput(StrictInput):
     alternatives: list[Alternative] = Field(default_factory=list)
     claims: list[ClaimInput] = Field(default_factory=list)
     scope: DecisionScope = Field(default_factory=DecisionScope)
+    supersedes: list[str] = Field(
+        default_factory=list, max_length=20, description="The decisions this one replaces from the day it is accepted"
+    )
     status: Literal[DecisionStatus.DRAFT, DecisionStatus.PROPOSED] = Field(
         default=DecisionStatus.DRAFT, description="draft or proposed; adr_accept (a person) makes it accepted"
     )
@@ -148,6 +154,39 @@ class DecisionSummary(BaseModel):
     claimCount: int
     createdAt: datetime
     acceptedAt: datetime | None
+
+
+class DecisionClosed(BaseModel):
+    decisionId: str
+    version: int
+    status: DecisionStatus
+
+
+class RuleKind(BaseModel):
+    """One kind of rule a claim can be: its detector, and what it can be asked."""
+
+    detectorId: str
+    question: str
+    readsAzure: bool = Field(description="True when what this appliance reads from Azure by itself can answer it")
+    compares: bool = Field(description="True: the expectation compares a value; false: it is a yes or a no")
+    resourceTypes: list[str] = Field(description="The types it can answer for; * is any, empty is not about types")
+    parameters: list[str]
+
+
+class RuleKindList(BaseModel):
+    detectors: list[RuleKind]
+
+
+class History(BaseModel):
+    decisionId: str
+    evaluations: list[Evaluation] = Field(description="Oldest first")
+    total: int
+
+
+class ReportFiles(BaseModel):
+    decisionId: str
+    evaluatedAt: datetime
+    files: dict[str, str] = Field(description="File name to content")
 
 
 class DecisionList(BaseModel):
@@ -365,13 +404,16 @@ def build_mcp_server(
         "adr_create",
         "Create a decision record",
         "Create an architecture decision record with its claims, as a draft (or proposed). Returns the decision and "
-        "claim ids. Acceptance is a separate, human step (adr_accept).",
+        "claim ids. Acceptance is a separate, human step (adr_accept). supersedes names decisions it replaces: they "
+        "stay in force until this one is accepted.",
         caller="model",
         read_only=False,
         idempotent=False,
     )
     def adr_create(decision: DecisionInput, ctx: Context) -> DecisionCreated:
         created_by = _acting_hash(ctx, decision.actorId, policy, human=False)
+        for replaced in decision.supersedes:
+            decision_or_error(replaced)
         now = datetime.now(UTC)
         decision_id = new_id("decision")
         claims: list[Claim] = []
@@ -414,6 +456,7 @@ def build_mcp_server(
             claims=claims,
             scope=decision.scope,
             evidenceRequirements=requirements,
+            supersedes=decision.supersedes,
             provenance=SourceProvenance(sourceType=decision.sourceType),
             createdBy=created_by,
             createdAt=now,
@@ -429,7 +472,8 @@ def build_mcp_server(
         "Accept a decision record",
         "Mark a draft or proposed decision as accepted on behalf of a person. actorId is the person's object id and "
         "is stored only as a hash; when the server requires sign-in it comes from the token and a typed value must "
-        "match it. Accepting an accepted decision again changes nothing.",
+        "match it. Accepting an accepted decision again changes nothing. The decisions it supersedes stop being "
+        "checked, and their open reviews are closed.",
         caller="human",
         read_only=False,
         idempotent=True,
@@ -459,6 +503,9 @@ def build_mcp_server(
             }
         )
         ledger.update_decision(updated)
+        for replaced in record.supersedes:
+            if ledger.get_decision(replaced).status in IN_USE:
+                ledger.close_decision(replaced, DecisionStatus.SUPERSEDED, now=now, superseded_by=record.decisionId)
         logs.log_event("decision_accepted", version=updated.version, commented=bool(comment))
         return DecisionAccepted(
             decisionId=updated.decisionId,
@@ -467,6 +514,25 @@ def build_mcp_server(
             acceptedBy=actor,
             acceptedAt=now,
         )
+
+    @tool(
+        "adr_retire",
+        "Take a decision out of use",
+        "Stop using a decision on behalf of a person: an accepted one becomes deprecated, a draft or proposed one "
+        "rejected. It is kept, no longer checked, and its open reviews are closed. actorId as for adr_accept.",
+        caller="human",
+        read_only=False,
+        idempotent=False,
+    )
+    def adr_retire(decisionId: str, actorId: str = "", *, ctx: Context) -> DecisionClosed:
+        _human_hash(ctx, actorId, policy)
+        record = decision_or_error(decisionId)
+        if record.status not in IN_USE:
+            raise ToolError(f"invalid_state: the decision is already {record.status.value}")
+        status = DecisionStatus.DEPRECATED if record.status is DecisionStatus.ACCEPTED else DecisionStatus.REJECTED
+        closed = ledger.close_decision(decisionId, status, now=datetime.now(UTC))
+        logs.log_event("decision_retired", status=closed.status.value)
+        return DecisionClosed(decisionId=decisionId, version=closed.version, status=closed.status)
 
     @tool(
         "adr_get",
@@ -504,6 +570,30 @@ def build_mcp_server(
                 for d in _page(records, limit)
             ],
             total=len(records),
+        )
+
+    @tool(
+        "detector_list",
+        "List the kinds of rule",
+        "List the detectors a claim can name: the question each answers, whether what this appliance reads from Azure "
+        "can answer it or an uploaded export is needed, its resource types and its parameters.",
+        caller="model",
+        read_only=True,
+        idempotent=True,
+    )
+    def detector_list() -> RuleKindList:
+        return RuleKindList(
+            detectors=[
+                RuleKind(
+                    detectorId=d.detector_id,
+                    question=d.question,
+                    readsAzure=d.from_list if isinstance(d, Detector) else True,
+                    compares=isinstance(d, Detector) and d.valued,
+                    resourceTypes=list(d.resource_types) if isinstance(d, Detector) else [],
+                    parameters=list(d.parameters),
+                )
+                for d in DETECTORS.values()
+            ]
         )
 
     # ------------------------------------------------------------------------------------------------ evidence
@@ -629,6 +719,8 @@ def build_mcp_server(
     )
     def drift_evaluate(decisionId: str) -> DriftEvaluation:
         decision = decision_or_error(decisionId)
+        if decision.status not in IN_USE:
+            raise ToolError(f"invalid_state: a {decision.status.value} decision is no longer checked")
         now = datetime.now(UTC)
         result = ledger.record(evaluate_decision(decision, ledger.evidence_for(decision, now=now), now=now))
         logs.log_event(
@@ -668,6 +760,46 @@ def build_mcp_server(
                 c: summarise(decision, [f for f in latest if f.claimId == c]) for c in {f.claimId for f in latest}
             },
         )
+
+    @tool(
+        "drift_history",
+        "List past evaluations",
+        "List when a decision was evaluated and how each evaluation came out (counts, score, coverage), oldest first; "
+        "limit keeps the newest ones.",
+        caller="model",
+        read_only=True,
+        idempotent=True,
+    )
+    def drift_history(decisionId: str, limit: int = 50) -> History:
+        decision_or_error(decisionId)
+        past = ledger.evaluations.get(decisionId, [])
+        return History(decisionId=decisionId, evaluations=past[-max(1, min(limit, MAX_LIMIT)) :], total=len(past))
+
+    @tool(
+        "report_bundle",
+        "Write a report",
+        "The last evaluation of one decision as files, in text: report.md, report.json, findings.csv and "
+        "NOT-AN-AUDIT.md.",
+        caller="model",
+        read_only=True,
+        idempotent=True,
+    )
+    def report_bundle(decisionId: str) -> ReportFiles:
+        decision = decision_or_error(decisionId)
+        recorded = ledger.findings_for(decisionId)
+        if not recorded:
+            raise ToolError("invalid_state: the decision has not been checked yet, so there is nothing to report")
+        at = max(f.evaluatedAt for f in recorded)
+        latest = [f for f in recorded if f.evaluatedAt == at]
+        result = DriftResult(
+            decisionId=decisionId,
+            evaluatedAt=at,
+            findings=latest,
+            contradictions=ledger.open_contradictions(decisionId),
+            proposals=ledger.open_proposals(decisionId),
+            summary=summarise(decision, latest),
+        )
+        return ReportFiles(decisionId=decisionId, evaluatedAt=at, files=bundle(decision, result))
 
     @tool(
         "contradiction_list",
@@ -816,9 +948,10 @@ def build_mcp_server(
         @tool(
             "collection_run_azure",
             "Collect from Azure through Azure MCP",
-            "Drive the Azure MCP host through the standard read-only sequence (subscriptions, resource groups, open "
-            "high-impact reliability recommendations, service retirements within 180 days, policy assignments) for "
-            "one subscription and ingest every result as observed evidence under one collection run. An operator's "
+            "Drive the Azure MCP host through the standard read-only sequence (subscriptions, resource groups and what "
+            "is in them, the open Advisor recommendations of every category, service retirements within two years, "
+            "policy assignments) for one subscription and "
+            "ingest every result as observed evidence under one collection run. An operator's "
             "act: actorId is the person's object id, stored only as a hash (from the token when sign-in is required). "
             "Every Azure call is read-only.",
             caller="human",
