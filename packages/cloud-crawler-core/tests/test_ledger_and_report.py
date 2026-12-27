@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from datetime import timedelta
 
 import pytest
@@ -222,8 +223,38 @@ def test_findings_csv_never_starts_a_cell_with_a_formula(decision, now, start):
     assert row["resource"] == row["reason"] == row["rule"] == f"'{text}"
 
 
+@pytest.mark.parametrize(
+    ("name", "written"),
+    [
+        ("a;=1+1", "a;'=1+1"),
+        ('b;"=1+1;c', "b;\"'=1+1;c"),
+        ('d;""\t=1', "d;\"\"'\t'=1"),
+        ("i\t=1", "i\t'=1"),
+        ("e\n+1", "e\n'+1"),
+        ("f\r\n@x", "f\r\n'@x"),
+        ("g;-1;=2", "g;'-1;'=2"),
+        ("\r=3", "'\r'=3"),
+        ('h\n""=4', 'h\n""\'=4'),
+        ("=5;=6", "'=5;'=6"),
+        ("one; two-three = four; größe\nfive", "one; two-three = four; größe\nfive"),
+    ],
+)
+def test_findings_csv_has_no_formula_for_a_spreadsheet_that_separates_with_semicolons(decision, now, name, written):
+    # Such a program starts a cell after every semicolon and line break, and drops the quotes in front of it.
+    claim = decision.claims[0].model_copy(update={"statement": name})
+    named = decision.model_copy(update={"claims": [claim]})
+    result = evaluate_decision(decision, [], now=now)
+    result.findings[0].observed = result.findings[0].expected = {"name": "x;=1"}
+    text = bundle(named, result)["findings.csv"]
+    [row] = csv.DictReader(io.StringIO(text, newline=""))
+    assert row["rule"] == written and row["observed"] == row["expected"] == '{"name": "x;\'=1"}'
+    read_with_semicolons = [cell for line in csv.reader(io.StringIO(text, newline=""), delimiter=";") for cell in line]
+    split_everywhere = [part.lstrip('"') for part in re.split(r"[;\t\r\n]", text)]
+    assert not [c for c in read_with_semicolons + split_everywhere if c.startswith(("=", "+", "-", "@", "\t"))]
+
+
 def test_findings_csv_keeps_commas_quotes_and_line_ends_inside_one_cell(decision, now):
-    text = 'one, "two"\nthree\r\n=four'
+    text = 'one, "two"\nthree\r\nfour'
     result = evaluate_decision(decision, [], now=now)
     result.findings[0].resourceId = text
     [row] = findings_csv(decision, result)

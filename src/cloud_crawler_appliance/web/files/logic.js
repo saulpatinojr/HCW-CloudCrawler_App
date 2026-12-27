@@ -148,11 +148,13 @@ export function suggestions(items) {
   };
 }
 
-// The rows of a list as a file for a spreadsheet. A cell that starts like a formula is kept from running as one.
+// The rows of a list as a file for a spreadsheet. A cell that starts like a formula is kept from running as one. Where the
+// computer's list separator is a semicolon, a cell also starts after every semicolon and line break inside a name, and the
+// quotes in front of it are dropped; an import can also split on tabs. The engine's report.py does the same.
 export function csv(rows) {
   const cell = (v) => {
-    const text = String(v ?? "");
-    return `"${(/^[=+\-@\t\r]/.test(text) ? `'${text}` : text).replaceAll('"', '""')}"`;
+    const text = String(v ?? "").replace(/((?:^|[;\t\r\n])"*)(?=[=+\-@\t])/g, "$1'");
+    return `"${(text.startsWith("\r") ? `'${text}` : text).replaceAll('"', '""')}"`;
   };
   const columns = { Kind: "label", What: "text", Note: "note", Where: "where", "Resource group": "group", Subscription: "subscription", Type: "type", "What to do": "todo", Id: "id" };
   return [Object.keys(columns), ...rows.map((r) => Object.values(columns).map((c) => r[c]))].map((line) => line.map(cell).join(",")).join("\r\n");
