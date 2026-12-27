@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 
 from cloud_crawler_core import __version__
 from cloud_crawler_core.models import DecisionRecord, DriftResult, Verdict
@@ -44,10 +45,16 @@ def bundle(decision: DecisionRecord, result: DriftResult) -> dict[str, str]:
     }
 
 
+# Where a cell can start, and the character that would make it a formula. Where the computer's list separator is a
+# semicolon, a spreadsheet starts a cell after every semicolon and line break inside a name too, and drops the quotes.
+# An import that also splits on tabs starts one after every tab.
+_FORMULA = re.compile(r'((?:^|[;\t\r\n])"*)(?=[=+\-@\t])')
+
+
 def _cell(value: object) -> str:
-    """A spreadsheet runs a cell that starts with one of these as a formula, and names are other people's text."""
-    text = "" if value is None else str(value)
-    return f"'{text}" if text.startswith(("=", "+", "-", "@", "\t", "\r")) else text
+    """A cell that starts like a formula runs as one, and names are other people's text. An apostrophe stops it."""
+    text = _FORMULA.sub(r"\1'", "" if value is None else str(value))
+    return f"'{text}" if text.startswith("\r") else text
 
 
 def _csv(decision: DecisionRecord, result: DriftResult) -> str:

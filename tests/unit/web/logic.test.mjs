@@ -134,6 +134,16 @@ test("a spreadsheet never runs what a name says", () => {
   assert.ok(line.startsWith(`"Resource","'=HYPERLINK(""x"")","a,b","'-1"`));
 });
 
+test("a spreadsheet that separates with semicolons runs nothing either", () => {
+  // Such a program starts a cell after every semicolon and line break, and drops the quotes in front of it.
+  const names = ["a;=1+1", 'b;"=1+1;c', 'd;""\t=1', "e\n+1", "f\r\n@x", "g;-1;=2", "\r=3", 'h\n""=4', "=5;=6", "i\t=1"];
+  const file = csv(names.map((text) => ({ label: "Resource", text })));
+  for (const part of file.split(/[;\t\r\n]/)) assert.doesNotMatch(part, /^"*[=+\-@\t]/, JSON.stringify(part));
+  assert.ok(file.includes(`"a;'=1+1"`) && file.includes(`"b;""'=1+1;c"`) && file.includes(`"'=5;'=6"`) && file.includes(`"'\r'=3"`));
+  const harmless = "one; two-three = four; größe\nfive";
+  assert.ok(csv([{ text: harmless }]).includes(`"${harmless}"`));
+});
+
 test("only Microsoft's own https pages become links", () => {
   assert.equal(linkOf("https://learn.microsoft.com/azure"), "https://learn.microsoft.com/azure");
   for (const bad of ["javascript:alert(1)", "http://learn.microsoft.com/", "https://microsoft.com.example.test/", "https://notmicrosoft.com/", "", undefined]) assert.equal(linkOf(bad), null, String(bad));
