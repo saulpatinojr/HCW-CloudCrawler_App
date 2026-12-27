@@ -1148,3 +1148,17 @@ run of `cleanup.ps1`.
 The clash is fixed in the Terraform code: each service principal is now removed before the URI of its registration.
 
 **Not verified:** that fix against the real Entra, which takes another deployment and its removal.
+
+## Ran for release 0.4.1 (2026-12-27)
+
+Fixes only. Nothing was deployed: there is no deployment since the removal above.
+
+| What | Result |
+| --- | --- |
+| Release [`v0.4.1`](https://github.com/saulpatinojr/HCW-CloudCrawler_App/releases/tag/v0.4.1) | [`publish-core.yml`](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/runs/52092014832) and [`publish-images.yml`](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/runs/52092014801) succeeded on the tag; the release has its four files, and `gh attestation verify` accepted the wheel |
+| The image | `docker.io/hybridcloudworks/img-cc-appliance-app@sha256:298911ed8d45443ff145cd748f842d8989569bce3a67bd20611f1d60a466bdc0` |
+| The spreadsheet files in Microsoft Excel, before the release | 13 hostile names in each of the two files, opened with a comma and with a semicolon as separator. With a semicolon the old code's files ran 2 formulas each, the new code's none; with a comma none ran in either |
+
+**Not verified:** the spreadsheet files in LibreOffice or any other program; the image on Azure; the clean-up fix against
+the real Entra (see above). The image scan warns about two vulnerabilities in the base image's SQLite library that have no
+fix and no decision in `.trivyignore.yaml` yet: CVE-2026-154739 and CVE-2026-154740.
