@@ -1000,3 +1000,20 @@ GitHub Pages is still turned on for this repository: checked on 2026-12-20 throu
 `true`, and the `github-pages` environment's newest deployment is from 2026-12-18, from `main`). Nothing rebuilds it
 after this change, so the last published copy stays online, going stale, until the owner turns Pages off at
 https://github.com/saulpatinojr/HCW-CloudCrawler_App/settings/pages (a cloud session cannot change that setting).
+
+## Ran for the first collection against real Azure (2026-12-26)
+
+Run on the owner's Windows 11 computer with the owner's agreement, over stdio with the owner's Azure CLI sign-in,
+read-only, against one real subscription. No identifier or resource name from it is recorded here.
+
+| What | Result |
+| --- | --- |
+| `collection_run_azure` before the fix | Five tools `ok`, 0 rows, although the subscription holds resource groups: the server's answer was in the text content, not in `structuredContent` |
+| The same run after the fix | Five tools `ok`, 16 rows (2, 4, 7, 0 and 3), no error; `drift_evaluate` on two claims gave 7 contradicted and 1 supported, coverage 1.0 |
+| `terraform plan` of `appliance-azure` with real tenant and subscription values and a placeholder image digest | `12 to add, 0 to change, 0 to destroy`, all Azure resources in `rg-cont-cc-dev-cus`; **nothing was applied** |
+| `terraform fmt`, `validate`, `test` | Clean, valid, 17 passed |
+| `pytest`, in four groups | 3,064 passed, 103 skipped, 76 failed. The 76 are in `test_publish_images.py` and `test_check_versions.py`, and failed before the change too: on this computer Python starts the Windows Subsystem for Linux `bash`, which has no distribution installed |
+
+**Not verified:** the hosted connection over HTTP with a managed identity (its answer is read by the same function,
+but no such answer was seen), `terraform apply`, a published image, and the coverage floor. The Azure MCP HTTP
+contract tests cannot run on Windows (`os.killpg` does not exist there).

@@ -36,7 +36,22 @@ provider "azuread" {
 
 locals {
   suffix = "${var.environment}-${var.location_short}"
-  tags   = merge({ application = "cloud-crawler", component = "appliance", environment = var.environment }, var.tags)
+
+  # The seven tags of the HCW IaC repository standard, then two of this application's own. var.tags overrides any.
+  tags = merge(
+    {
+      workload           = "cc"
+      environment        = var.environment
+      owner              = "platform"
+      costCenter         = "content-platform"
+      managedBy          = "terraform"
+      criticality        = "low"
+      dataClassification = "internal"
+      application        = "cloud-crawler"
+      component          = "appliance"
+    },
+    var.tags,
+  )
 
   # Normalised once: Azure compares scopes without regard to letter case, and toset() does not.
   reader_scopes = toset([for s in var.reader_scopes : lower(s)])
@@ -86,8 +101,13 @@ locals {
   )
 }
 
+# Names follow the HCW naming convention (https://docs.hybridcloudworks.com/standards/naming-convention/):
+# rg-<segment>-<workload>-<environment>-<region> with no instance number for the group ("cont" is Containers), and
+# <type>-<workload>-<purpose>-<environment>-<region>-01 for what is in it. Every Azure resource this folder creates is
+# in this one group. The Reader assignments and the app registration cannot be: Azure keeps the first on the scope it
+# grants and the second in the directory.
 resource "azurerm_resource_group" "app" {
-  name     = "rg-cc-appliance-${local.suffix}-01"
+  name     = "rg-cont-cc-${local.suffix}"
   location = var.location
   tags     = local.tags
 }

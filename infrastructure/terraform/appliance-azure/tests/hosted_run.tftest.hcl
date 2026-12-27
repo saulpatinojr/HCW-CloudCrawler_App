@@ -313,3 +313,61 @@ run "an_external_appliance_is_refused" {
   }
   expect_failures = [azurerm_container_app.appliance]
 }
+
+# The HCW naming convention and the seven-tag contract, and one resource group for everything.
+run "names_tags_and_one_resource_group" {
+  command = plan
+  assert {
+    condition     = azurerm_resource_group.app.name == "rg-cont-cc-prod-smp"
+    error_message = "the resource group is rg-<segment>-<workload>-<environment>-<region>, with no instance number"
+  }
+  assert {
+    condition = [
+      azurerm_log_analytics_workspace.app.name,
+      azurerm_container_app_environment.app.name,
+      azurerm_user_assigned_identity.appliance.name,
+      azurerm_user_assigned_identity.azure_mcp.name,
+      azurerm_container_app.appliance.name,
+      azurerm_container_app.azure_mcp.name,
+      ] == [
+      "log-cc-appliance-prod-smp-01",
+      "cae-cc-appliance-prod-smp-01",
+      "id-cc-appliance-prod-smp-01",
+      "id-cc-azmcp-prod-smp-01",
+      "ca-cc-appliance-prod-smp-01",
+      "ca-cc-azmcp-prod-smp-01",
+    ]
+    error_message = "every other name is <type>-<workload>-<purpose>-<environment>-<region>-01"
+  }
+  assert {
+    condition = alltrue([for g in [
+      azurerm_log_analytics_workspace.app.resource_group_name,
+      azurerm_container_app_environment.app.resource_group_name,
+      azurerm_user_assigned_identity.appliance.resource_group_name,
+      azurerm_user_assigned_identity.azure_mcp.resource_group_name,
+      azurerm_container_app.appliance.resource_group_name,
+      azurerm_container_app.azure_mcp.resource_group_name,
+    ] : g == azurerm_resource_group.app.name])
+    error_message = "everything is in the one resource group"
+  }
+  assert {
+    condition = alltrue([for t in [
+      azurerm_resource_group.app.tags,
+      azurerm_log_analytics_workspace.app.tags,
+      azurerm_container_app_environment.app.tags,
+      azurerm_user_assigned_identity.appliance.tags,
+      azurerm_user_assigned_identity.azure_mcp.tags,
+      azurerm_container_app.appliance.tags,
+      azurerm_container_app.azure_mcp.tags,
+    ] : length(setsubtract(["workload", "environment", "owner", "costCenter", "managedBy", "criticality", "dataClassification"], keys(t))) == 0])
+    error_message = "every resource carries the seven tags"
+  }
+}
+
+run "an_environment_word_outside_the_convention_is_refused" {
+  command = plan
+  variables {
+    environment = "demo"
+  }
+  expect_failures = [var.environment]
+}

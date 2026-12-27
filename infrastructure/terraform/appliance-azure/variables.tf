@@ -76,8 +76,8 @@ variable "environment" {
   description = "The environment word used in resource names and tags."
   default     = "prod"
   validation {
-    condition     = can(regex("^[a-z0-9]{2,8}$", var.environment))
-    error_message = "environment must be 2 to 8 lower-case letters or digits."
+    condition     = contains(["prod", "dev", "test", "stage", "dr", "sbx"], var.environment)
+    error_message = "environment must be one of the naming convention's words: prod, dev, test, stage, dr or sbx."
   }
 }
 
@@ -111,6 +111,6 @@ variable "appliance_external_enabled" {
 
 variable "tags" {
   type        = map(string)
-  description = "Extra tags for every resource that takes tags."
+  description = "Extra tags for every resource that takes tags; a tag named here replaces the default of the same name (main.tf, local.tags)."
   default     = {}
 }
