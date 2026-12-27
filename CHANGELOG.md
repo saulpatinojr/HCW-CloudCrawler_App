@@ -29,8 +29,8 @@ listing what was read work as they should.
   formula on a computer whose list separator is a semicolon (seen in Excel). There a spreadsheet starts a new cell
   after every semicolon or line break inside a name, and only the start of a whole cell was guarded. Text that would
   start a formula now gets an apostrophe in front in those places too, and after a tab. The engine writes
-  `findings.csv`, so the AddOn gets
-  this when it adopts this release.
+  `findings.csv`, so the AddOn
+  gets this when it adopts this release.
 
 ## [0.4.0] - 2026-12-27
 
