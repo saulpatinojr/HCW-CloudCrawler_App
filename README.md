@@ -105,9 +105,9 @@ each with its own user-assigned managed identity.
 | Piece | State today |
 | --- | --- |
 | The hosted connection (`CC_AZMCP_MODE=http`) | Built, **off by default**. Tested against a fake server and a fake identity, and against the real 3.0.0 server on `127.0.0.1`. Run once on Azure with a real managed identity (2026-12-26). |
-| The image release (`publish-images.yml`) | Built and switched on. `v0.2.1` is the first published image. |
-| The deployment code (`infrastructure/terraform/appliance-azure/`) | Built: two container apps, two managed identities and the read-only access the connection needs. Applied once, to a development environment (2026-12-26); CI tests it with mocked providers. |
-| The web page (`/`) | Built. Used in a real browser with made-up data; not yet used on a deployment. |
+| The image release (`publish-images.yml`) | Built and switched on. `v0.2.1` was the first published image; `v0.3.0` is the newest (both 2026-12-26). |
+| The deployment code (`infrastructure/terraform/appliance-azure/`) | Built: two container apps, two managed identities and the read-only access the connection needs. Applied to one development environment, which was updated to 0.3.0 the same day (2026-12-26); CI tests it with mocked providers. |
+| The web page (`/`) | Built, and in use on the development deployment since 0.3.0 (2026-12-26): the owner signed in with the real Microsoft Entra and said it works. Only Microsoft Edge has been tested. |
 | On-behalf-of, live collectors beyond the standard sequence, the persistent ledger, the `cost-ceiling` detector | Not yet. |
 
 ## Detectors
@@ -784,13 +784,13 @@ leftover draft makes a re-run stop with a message saying so.
 
 | What happened | What the public sees | What to do |
 | --- | --- | --- |
-| `build` or `attest` failed | No release at all | If the cause was temporary, "Re-run failed jobs". Otherwise see "Publishing by hand" below if the artifact and the attestations exist, or fix `main` and ship `0.3.0` (all six version places and a changelog section). |
-| `release` failed before its last step | No release. A draft may be listed, visible only to writers | Delete the draft (above). Then "Re-run failed jobs" if temporary; if GitHub refused with 403 or 404, see "Publishing by hand"; otherwise ship `0.3.0`. |
+| `build` or `attest` failed | No release at all | If the cause was temporary, "Re-run failed jobs". Otherwise see "Publishing by hand" below if the artifact and the attestations exist, or fix `main` and ship the next version (all six version places and a changelog section). |
+| `release` failed before its last step | No release. A draft may be listed, visible only to writers | Delete the draft (above). Then "Re-run failed jobs" if temporary; if GitHub refused with 403 or 404, see "Publishing by hand"; otherwise ship the next version. |
 | `release` succeeded, `pypi` failed (only if `PYPI_ENABLED` is `true`) | The release is complete and public | Fix the PyPI side and "Re-run failed jobs" (only `pypi` runs). |
-| A release went public with a wrong file | A wrong release | The AddOn may already have pinned the wheel's sha256, so never replace files under the same version. Delete the release and its assets, fix `main`, and ship `0.3.0`. |
+| A release went public with a wrong file | A wrong release | The AddOn may already have pinned the wheel's sha256, so never replace files under the same version. Delete the release and its assets, fix `main`, and ship the next version. |
 
 **Publishing by hand, when the tag is burned but the built and attested files are fine.** Use this instead of shipping
-`0.3.0` when `build` and `attest` were green on the tag run, the `release` job could not publish, and no release for the tag was ever
+the next version when `build` and `attest` were green on the tag run, the `release` job could not publish, and no release for the tag was ever
 public. It creates the release for the same tag from the same files, with your own GitHub sign-in instead of the workflow's
 token. The run's artifact is kept for 90 days. bash (Git Bash on Windows works), from a clone of this repository on `main`,
 with the id of the tag run from `gh run list --repo saulpatinojr/HCW-CloudCrawler_App --workflow publish-core.yml --event push --limit 5`
@@ -821,7 +821,7 @@ Immutable releases are currently off for this repository (checked on 2026-10-25 
 ([GitHub documentation](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)),
 a published release can no longer be edited or have files added, and its tag is locked. The draft-then-publish order here
 is the order GitHub recommends for that, so the pipeline keeps working; the only change is that a wrong public release then
-can never be repaired in place, only superseded by `0.3.0`.
+can never be repaired in place, only superseded by the next version.
 
 ## Releasing the image
 
@@ -831,7 +831,7 @@ Hub (a public registry of images) as `docker.io/hybridcloudworks/img-cc-applianc
 ([ADR 0008](https://docs.hybridcloudworks.com/apps/cloud-crawler/decisions/0008-hosted-run-on-container-apps-with-azure-mcp-over-http/), decision 5).
 
 > **Status: in use.** The first image, `v0.2.1`, was published on 2026-12-26 after a green dry run, and publishing is
-> switched on. The tests check the files as text and run the scripts against stand-ins.
+> switched on. The newest is `v0.3.0`, published the same day. The tests check the files as text and run the scripts against stand-ins.
 
 **What starts it, and what each start does.**
 

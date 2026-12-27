@@ -17,7 +17,7 @@ findings without a fix are recorded in `.trivyignore.yaml` at the repository roo
 No Dockerfile reads those two lines; `scripts/check-versions.sh` holds the Terraform default `azure_mcp_image_ref` to
 them, so change the two together.
 
-**Applied once, to a development environment, on 2026-12-26** (`VALIDATION.md`). CI formats, validates and tests the
+**Applied to one development environment on 2026-12-26, and updated there to version 0.3.0 the same day** (`VALIDATION.md`). CI formats, validates and tests the
 Terraform with stand-ins for Azure (`terraform` job of `ci.yml`), with no sign-in. `terraform apply` is the owner's
 step, after reading the plan:
 [Deploy to Azure](https://docs.hybridcloudworks.com/apps/cloud-crawler/deploy-to-azure/). The image is published by `.github/workflows/publish-images.yml`

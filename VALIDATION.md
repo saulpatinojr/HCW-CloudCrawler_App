@@ -1056,9 +1056,30 @@ Run on the owner's Windows 11 computer with made-up data only. Nothing was deplo
 | Two subscriptions, one of which cannot be read | The page names what did not come back; the rules that needed it are not shown as holding |
 | Independent review of the change (reading only, by a separate AI agent) | No way around the sign-in found. It found 13 faults, mostly verdicts that could be wrong or stale; 12 are fixed with this change, the other is below |
 
-**Not verified:** a sign-in to the page with the real Microsoft Entra; the page on a deployment; `terraform apply` of the
-new redirect address and settings; browsers other than Edge.
+**Not verified by this run:** a sign-in to the page with the real Microsoft Entra; the page on a deployment; `terraform apply`
+of the new redirect address and settings; browsers other than Edge. The first three were done later the same day: see
+"Ran for release 0.3.0 on the deployment" below.
 
 **Known limits:** a reason typed into a review is lost when the sign-in runs out before it is sent. A decision that is
 still broken after its review was answered opens a new review at the next check. The page is served from memory like the
 ledger: a restart empties what it shows.
+
+## Ran for release 0.3.0 on the deployment (2026-12-26)
+
+The release was published and the owner's development deployment was updated to it. No real identifier, address or host
+name is recorded here.
+
+| What | Result |
+| --- | --- |
+| Release [`v0.3.0`](https://github.com/saulpatinojr/HCW-CloudCrawler_App/releases/tag/v0.3.0) | [`publish-core.yml`](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/runs/52059307546) and [`publish-images.yml`](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/runs/52059307538) succeeded on the tag |
+| The image | `docker.io/hybridcloudworks/img-cc-appliance-app@sha256:97baa7c0708d445ca9fe886b1a39e439416afe5c30865600ab2f04c8051bc7a7` |
+| `terraform apply` | `0 added, 2 changed, 0 destroyed`, the page's redirect address and settings included |
+| `/api/health` | Version 0.3.0, `auth: entra`, `azureConnectivity: http-managed-identity` |
+| Without a sign-in | The page's files 200; `/api/page` and `/mcp` 401 |
+| The page in Microsoft Edge | Loaded with no message in the browser's console, and reached Microsoft's sign-in screen with no `AADSTS` error (Microsoft Entra's error codes) |
+| `scripts/cloud_crawler.py read` | 18 readings, 0 errors: 6 resource groups, 7 recommendations, 0 retirements, 4 policies, 1 subscription |
+| A person signing in to the page | **The owner's statement, not something observed here:** the owner signed in to the live page with the real Microsoft Entra and said it works. Nothing more specific was reported |
+
+**Not verified:** making a decision or answering a review on the live page (nobody reported trying it); browsers other than
+Edge (which one the owner used is not known); the same run with Reader removed; a person who is not listed being refused a token; `cleanup.ps1` actually removing a
+deployment.
