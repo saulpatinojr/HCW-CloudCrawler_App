@@ -111,6 +111,11 @@ def azure_mcp_over_http(tmp_path: Path, *, incoming_sign_in: bool) -> Iterator[s
 
 def _stop(process: subprocess.Popen) -> None:
     """Stop npx and the server it started (one process group): ask first, then insist. Fail if anything survives."""
+    if os.name == "nt":  # no process groups to signal: Windows ends the tree by its root's id, and waits for it
+        taskkill = Path(os.environ["SYSTEMROOT"]) / "System32" / "taskkill.exe"
+        subprocess.run([taskkill, "/PID", str(process.pid), "/T", "/F"], check=True, capture_output=True)  # noqa: S603 # nosec B603
+        process.wait(timeout=15)
+        return
     for sig in (signal.SIGTERM, signal.SIGKILL):
         try:
             os.killpg(process.pid, sig)
