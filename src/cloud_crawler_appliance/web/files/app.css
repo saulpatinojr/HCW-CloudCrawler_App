@@ -1,17 +1,17 @@
 :root {
   --bg: #fafafa; --card: #fff; --ink: #09090b; --soft: #52525b; --line: #e4e4e7; --fill: #f4f4f5;
-  --btn: #18181b; --btn-ink: #fff; --ok: #166534; --bad: #b91c1c; --warn: #92400e; --focus: #0369a1;
+  --btn: #18181b; --btn-ink: #fff; --ok: #166534; --bad: #b91c1c; --warn: #92400e; --focus: #0369a1; --trend: #2a78d6;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #09090b; --card: #18181b; --ink: #fafafa; --soft: #a1a1aa; --line: #27272a; --fill: #27272a;
-    --btn: #fafafa; --btn-ink: #09090b; --ok: #4ade80; --bad: #fca5a5; --warn: #fcd34d; --focus: #38bdf8;
+    --btn: #fafafa; --btn-ink: #09090b; --ok: #4ade80; --bad: #fca5a5; --warn: #fcd34d; --focus: #38bdf8; --trend: #3987e5;
   }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 "IBM Plex Sans", system-ui, "Segoe UI", sans-serif; }
-h1, h2, h3, p, ul { margin: 0; }
+h1, h2, h3, p, ul, ol, dl, dd, pre { margin: 0; }
 h1 { font-size: 32px; line-height: 1.2; font-weight: 600; text-wrap: balance; overflow-wrap: anywhere; }
 h2 { font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
 h3 { font-size: 16px; font-weight: 600; margin-bottom: 4px; }
@@ -32,6 +32,9 @@ legend { padding: 0; font-weight: 500; }
 .soft { color: var(--soft); }
 .small { font-size: 14px; }
 .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+.notices { position: sticky; top: 8px; z-index: 2; display: flex; flex-direction: column; gap: 8px; }
+.notices:not(:has(> :not([hidden]))) { display: none; }
+.notices .note { box-shadow: 0 2px 12px rgb(0 0 0 / .2); }
 .note { padding: 14px 16px; border-radius: 8px; background: var(--fill); overflow-wrap: anywhere; }
 .plain { padding: 24px; }
 .welcome { max-width: 440px; margin: 0 auto; padding: 96px 24px; display: flex; flex-direction: column; gap: 20px; }
@@ -49,15 +52,15 @@ nav a[aria-current] { border-color: #0ea5e9; color: #fff; }
 section { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
 section h1 + p { margin-top: 8px; }
 .head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 20px; }
-.head > div { flex: 1 1 380px; min-width: 0; }
+.head > div:first-child { flex: 1 1 380px; min-width: 0; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; min-width: 0; }
 .pad { padding: 24px; }
-form.card, .stack, #checks { display: flex; flex-direction: column; gap: 16px; }
-#checks { gap: 32px; }
+.stack, #checks { display: flex; flex-direction: column; gap: 16px; }
+#checks { gap: 40px; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
 .row.apart { justify-content: space-between; }
 .row.apart > :first-child { flex: 1 1 320px; min-width: 0; }
-.figures { display: flex; flex-wrap: wrap; margin: 12px 0; }
+.figures { display: flex; flex-wrap: wrap; }
 .figures > div { flex: 1 1 300px; min-width: 0; padding: 24px; }
 .figure { font: 44px/1.2 "IBM Plex Mono", ui-monospace, Consolas, monospace; }
 .figure span { font-size: 18px; color: var(--soft); }
@@ -71,7 +74,10 @@ form.card, .stack, #checks { display: flex; flex-direction: column; gap: 16px; }
 .missing, .bullets { padding-left: 20px; }
 .bullets li { overflow-wrap: anywhere; }
 .filters { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: flex-end; }
-.filters label { flex: 1 1 260px; font-size: 14px; }
+.filters label { flex: 1 1 260px; font-size: 14px; min-width: 0; }
+#narrow { display: contents; }
+#narrow label { flex: 1 1 150px; }
+#read-what:empty { display: none; }
 .kinds { display: flex; flex-wrap: wrap; gap: 8px; }
 .kinds button { padding: 0 14px; font-size: 15px; font-weight: 400; }
 .kinds button[aria-pressed="true"] { background: var(--btn); border-color: var(--btn); color: var(--btn-ink); }
@@ -79,11 +85,62 @@ form.card, .stack, #checks { display: flex; flex-direction: column; gap: 16px; }
 table { width: 100%; min-width: 640px; border-collapse: collapse; text-align: left; font-size: 15px; }
 th, td { padding: 12px 20px; vertical-align: top; }
 th { font-weight: 500; color: var(--soft); }
-th:first-child { width: 20%; } th:last-child { width: 32%; }
-tbody tr { border-top: 1px solid var(--line); }
-td:first-child { color: var(--soft); }
-td:last-child { font: 14px/1.5 "IBM Plex Mono", ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.found th:first-child { width: 20%; } .found th:last-child { width: 32%; }
+tbody tr:not(.under) { border-top: 1px solid var(--line); }
+.found tr:not(.under) td:first-child { color: var(--soft); }
+.found tr:not(.under) td:last-child { font: 14px/1.5 "IBM Plex Mono", ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
 #no-rows { padding: 24px 20px; border-top: 1px solid var(--line); }
 .two { display: flex; flex-wrap: wrap; gap: 16px 40px; }
 .two > div { flex: 1 1 300px; min-width: 0; }
+a { color: var(--focus); }
+.mono, pre { font-family: "IBM Plex Mono", ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+pre { margin: 8px 0; padding: 12px; border-radius: 8px; background: var(--fill); font-size: 14px; white-space: pre-wrap; }
+.plain-list { list-style: none; padding: 0; }
+.steps { padding-left: 20px; display: flex; flex-direction: column; gap: 12px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.tile { display: flex; flex-direction: column; align-items: flex-start; padding: 16px 20px; text-align: left; border-color: var(--line); border-radius: 12px; font-weight: 400; }
+.tile .figure { font-size: 32px; }
+.tile:hover, .choice:hover { border-color: var(--soft); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.choice { display: flex; flex-direction: column; justify-content: flex-start; gap: 4px; padding: 16px; text-align: left; font-weight: 400; }
+summary { cursor: pointer; min-height: 32px; display: list-item; align-content: center; font-weight: 500; }
+details.card { padding: 12px 20px; }
+.inner { padding: 12px 0; }
+.under td { padding-top: 0; }
+.opener { display: inline; min-height: 0; padding: 0; border: 0; background: none; text-align: left; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 4px; overflow-wrap: anywhere; }
+.opener:hover { text-decoration-color: currentColor; }
+.hits { display: flex; flex-direction: column; gap: 12px; }
+.rules .hits li { display: grid; gap: 2px; padding: 0; border: 0; }
+.rules .hits li > * { overflow-wrap: anywhere; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
+dt { color: var(--soft); font-size: 14px; }
+dd { min-width: 0; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; align-items: start; }
+.field { min-width: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chips button { min-height: 32px; padding: 0 10px; font-size: 14px; font-weight: 400; border-color: var(--line); overflow-wrap: anywhere; }
+.row.bottom { align-items: flex-end; }
+.grow { flex: 1 1 260px; min-width: 0; }
+dialog { max-width: 480px; color: var(--ink); }
+dialog::backdrop { background: rgb(0 0 0 / .5); }
+.plot { display: flex; gap: 12px; }
+.plot svg { flex: 1; min-width: 0; height: 120px; overflow: visible; touch-action: pan-y; }
+.scale { display: flex; flex-direction: column; justify-content: space-between; text-align: right; height: 120px; line-height: 1; }
+.plot path { fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; }
+.gridline, .cross { stroke: var(--line); stroke-width: 1; }
+.cross { stroke: var(--soft); }
+.trend { stroke: var(--trend); stroke-width: 2; }
+.mark { stroke: var(--trend); stroke-width: 9; }
+.plain-table { min-width: 420px; }
+.plain-table th, .plain-table td { padding: 8px 12px 8px 0; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  .found { min-width: 0; }
+  .found thead { display: none; }
+  .found tr:not([hidden]), .found td { display: block; }
+  .found td { padding: 2px 16px; }
+  .found tr { padding: 10px 0; }
+  .found .under { padding-top: 0; }
+  dl { grid-template-columns: 1fr; gap: 2px; }
+  dd + dt { margin-top: 8px; }
+}
 @media (max-width: 480px) { .page { padding: 24px 16px 48px; } h1 { font-size: 26px; } .bar-top { padding: 12px 16px 0; } nav { padding: 0 4px; } }

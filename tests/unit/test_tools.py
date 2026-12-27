@@ -72,13 +72,17 @@ def test_every_tool_declares_caller_class_and_no_azure(run):
         assert set(by_name) == {
             "adr_create",
             "adr_accept",
+            "adr_retire",
             "adr_get",
             "adr_list",
+            "detector_list",
             "evidence_ingest",
             "evidence_list",
             "evidence_get",
             "drift_evaluate",
             "drift_list",
+            "drift_history",
+            "report_bundle",
             "contradiction_list",
             "review_list",
             "review_get",
@@ -86,14 +90,21 @@ def test_every_tool_declares_caller_class_and_no_azure(run):
             "review_decide",
         }
         assert all(t.meta["callsAzure"] is False and t.meta["caller"] in ("model", "human") for t in tools)
-        assert {n for n, t in by_name.items() if t.meta["caller"] == "human"} == {"adr_accept", "review_decide"}
+        assert {n for n, t in by_name.items() if t.meta["caller"] == "human"} == {
+            "adr_accept",
+            "adr_retire",
+            "review_decide",
+        }
         read_only = {n for n, t in by_name.items() if t.annotations.read_only_hint}
         assert read_only == {
             "adr_get",
             "adr_list",
+            "detector_list",
             "evidence_list",
             "evidence_get",
             "drift_list",
+            "drift_history",
+            "report_bundle",
             "contradiction_list",
             "review_list",
             "review_get",

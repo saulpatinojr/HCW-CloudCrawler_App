@@ -138,8 +138,12 @@ def evaluate_decision(
         for record in (e for e in lists if _usable(e, requirement, now)):
             incomplete |= cut_short(record) and scope_matches(decision.scope, record.subject.subscriptionId, None)
             for row in listed_resources_of(record):
-                if row.id in resources or row.id in undecided or row.id in out_of_scope:
+                held = resources.get(row.id) or undecided.get(row.id)
+                if row.id in out_of_scope or (held and (held[0] > 0 or not detector.from_list)):
                     continue
+                # Only a plan describes it so far, and this rule is about what the list did observe: the list answers.
+                resources.pop(row.id, None)
+                unsure.pop(row.id, None)
                 state = _scope_state(decision, row)
                 if state is None:
                     unsure[row.id] = (1, row, record.evidenceId)

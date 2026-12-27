@@ -21,7 +21,10 @@ ASSETS = {
     "/web/app.css": "app.css",
     "/web/app.js": "app.js",
     "/web/auth.js": "auth.js",
+    "/web/editor.js": "editor.js",
     "/web/logic.js": "logic.js",
+    "/web/rules.js": "rules.js",
+    "/web/ui.js": "ui.js",
 }
 CONFIG_PATH = "/web/config.json"
 # Exact paths, never a prefix: what is not in this list needs a token.

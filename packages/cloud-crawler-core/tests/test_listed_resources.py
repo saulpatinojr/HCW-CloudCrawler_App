@@ -1,0 +1,253 @@
+"""A plain list of resources (`group_resource_list`) in the drift engine: it answers for names, types and regions, says
+"not known" for settings, gives way to an uploaded export, and a list that was cut short is never the whole story."""
+
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+from typing import Any
+
+import pytest
+from cloud_crawler_core.drift import evaluate_decision
+from cloud_crawler_core.hashing import sha256_text
+from cloud_crawler_core.ingest import ingest, listed_resources_of, resources_of
+from cloud_crawler_core.models import (
+    DecisionScope,
+    DriftResult,
+    Evidence,
+    EvidenceClass,
+    EvidenceKind,
+    Expectation,
+    Operator,
+    ScopeKind,
+    Selector,
+    SourceProvenance,
+    SourceType,
+    Subject,
+    Verdict,
+)
+from cloud_crawler_core.normalize import IngestionError
+from core_fixtures import NOW, make_decision
+from terraform_fixtures import change_entry, plan_of
+
+HERE = "00000000-0000-0000-0000-000000000001"
+OTHER = "00000000-0000-0000-0000-000000000004"
+STORAGE = "Microsoft.Storage/storageAccounts"
+VAULT = "Microsoft.KeyVault/vaults"
+S, C, U, N = Verdict.SUPPORTED, Verdict.CONTRADICTED, Verdict.UNKNOWN, Verdict.NOT_APPLICABLE
+YES = Expectation(property="answer", operator=Operator.EQ, value=True)
+IN_CENTRAL = Expectation(property="location", operator=Operator.IN, value=["centralus"])
+TLS_1_2 = Expectation(property="tls", operator=Operator.GTE, value=1.2)
+
+
+def arm(name: str, rtype: str = STORAGE, *, group: str = "rg-hcw-sample-prod", subscription: str = HERE) -> str:
+    return f"/subscriptions/{subscription}/resourceGroups/{group}/providers/{rtype}/{name}"
+
+
+def row(name: str, rtype: str = STORAGE, location: str = "centralus", **where: str) -> dict[str, Any]:
+    return {"id": arm(name, rtype, **where), "name": name, "type": rtype, "location": location}
+
+
+def listed(*rows: dict[str, Any], hours: int = 0, cut: bool = False, subscription: str = HERE) -> Evidence:
+    return ingest(
+        kind=EvidenceKind.AZURE_MCP_RESULT,
+        evidence_class=EvidenceClass.OBSERVED,
+        payload={"resources": list(rows), "areResultsTruncated": cut},
+        subject=Subject(scope=ScopeKind.SUBSCRIPTION, subscriptionId=subscription),
+        provenance=SourceProvenance(
+            sourceType=SourceType.AZURE_MCP,
+            tool="group_resource_list",
+            parametersRedacted={"subscription": sha256_text(json.dumps(subscription))},
+        ),
+        authenticated=True,
+        now=NOW + timedelta(hours=hours),
+        collection_run_id=f"run_{hours}",
+    )
+
+
+def uploaded(kind: EvidenceKind, payload: Any, *, hours: int = 0) -> Evidence:
+    return ingest(
+        kind=kind,
+        evidence_class=EvidenceClass.IMPORTED,
+        payload=payload,
+        subject=Subject(scope=ScopeKind.SUBSCRIPTION, subscriptionId=HERE),
+        provenance=SourceProvenance(sourceType=SourceType.UPLOAD),
+        authenticated=False,
+        now=NOW + timedelta(hours=hours),
+    )
+
+
+def export(*rows: dict[str, Any], hours: int = 0) -> Evidence:
+    return uploaded(EvidenceKind.ARG_EXPORT, {"data": list(rows)}, hours=hours)
+
+
+def judge(
+    detector_id: str,
+    expectation: Expectation,
+    *evidence: Evidence,
+    parameters: dict[str, Any] | None = None,
+    selector: Selector | None = None,
+    **scope: Any,
+) -> DriftResult:
+    decision = make_decision(
+        detector_id=detector_id,
+        expectation=expectation,
+        selector=selector or Selector(),
+        scope=DecisionScope(**{"subscriptionIds": [HERE], **scope}),
+    )
+    claim = decision.claims[0].model_copy(update={"parameters": parameters or {}})
+    return evaluate_decision(
+        decision.model_copy(update={"claims": [claim]}), list(evidence), now=NOW + timedelta(hours=3)
+    )
+
+
+def verdicts(result: DriftResult) -> dict[str | None, Verdict]:
+    """Resource name (None for the finding about the list as a whole) to verdict."""
+    found = {f.resourceId and f.resourceId.rsplit("/", 1)[-1]: f.verdict for f in result.findings}
+    assert len(found) == len(result.findings)  # one finding for each resource
+    return found
+
+
+def test_a_list_is_kept_as_rows_that_admit_what_they_do_not_carry():
+    record = listed(row("hcwsamplestprod01"))
+    assert resources_of(record) == []  # never mistaken for an export
+    [resource] = listed_resources_of(record)
+    assert resource.id == arm("hcwsamplestprod01").lower() and resource.type == STORAGE.lower()
+    assert (resource.resourceGroup, resource.subscriptionId) == ("rg-hcw-sample-prod", HERE)
+    assert set(resource.notCarried) == {"identity", "tags", "zones"}
+    assert listed_resources_of(export(row("hcwsamplestprod01"))) == []
+    for broken in ({"id": "/x", "type": "t"}, {"id": 1, "type": "t", "name": "n"}, "text"):
+        with pytest.raises(IngestionError, match="lacks id, type or name"):
+            listed(broken)
+
+
+@pytest.mark.parametrize(
+    ("detector_id", "expectation", "parameters"),
+    [
+        ("region-allowed", IN_CENTRAL, {}),
+        ("type-allowed", Expectation(property="type", operator=Operator.NEQ, value=VAULT), {}),
+        ("name-pattern", YES, {"patterns": ["hcwsample*"]}),
+    ],
+)
+def test_names_types_and_regions_are_answered_from_the_list(detector_id, expectation, parameters):
+    record = listed(row("hcwsamplestprod01"), row("other-kv", VAULT, "eastus2"))
+    result = judge(detector_id, expectation, record, parameters=parameters)
+    assert verdicts(result) == {"hcwsamplestprod01": S, "other-kv": C}
+    assert all(f.evidenceIds == [record.evidenceId] for f in result.findings)
+    assert [c.resourceId for c in result.contradictions] == [arm("other-kv", VAULT).lower()]
+    assert result.summary.coverage == 1.0
+
+
+@pytest.mark.parametrize(
+    ("detector_id", "expectation", "parameters"),
+    [
+        ("tls-minimum", TLS_1_2, {}),
+        ("private-endpoint-present", YES, {}),
+        ("tag-required", Expectation(property="tag", operator=Operator.EXISTS), {"tag": "env"}),
+        ("tag-required", Expectation(property="tag", operator=Operator.ABSENT), {"tag": "env"}),
+    ],
+)
+def test_a_setting_is_not_known_from_a_list(detector_id, expectation, parameters):
+    record = listed(row("hcwsamplestprod01"))
+    result = judge(detector_id, expectation, record, parameters=parameters)
+    [finding] = result.findings
+    assert finding.verdict is U and finding.resourceId == arm("hcwsamplestprod01").lower()
+    assert "name, type and region" in finding.unknownReason and finding.evidenceIds == [record.evidenceId]
+    assert result.contradictions == [] and result.summary.score is None and result.summary.coverage == 0.0
+    # a claim about other types is not about this resource, and does not lower the coverage
+    elsewhere = judge(
+        detector_id,
+        expectation,
+        record,
+        parameters=parameters,
+        selector=Selector(resourceTypes=["microsoft.sql/servers"]),
+    )
+    assert [f.verdict for f in elsewhere.findings] == [N] and elsewhere.summary.unknown == 0
+
+
+def test_an_uploaded_export_answers_for_its_resource_whatever_the_order():
+    exported = {**row("hcwsamplestprod01", location="eastus2"), "properties": {"minimumTlsVersion": "TLS1_2"}}
+    records = [listed(row("hcwsamplestprod01"), row("hcwsamplestprod02"), hours=1), export(exported)]
+    for order in (records, records[::-1]):
+        assert verdicts(judge("tls-minimum", TLS_1_2, *order)) == {"hcwsamplestprod01": S, "hcwsamplestprod02": U}
+        assert verdicts(judge("region-allowed", IN_CENTRAL, *order)) == {
+            "hcwsamplestprod01": C,
+            "hcwsamplestprod02": S,
+        }
+
+
+def test_a_newer_list_replaces_the_older_one():
+    older = listed(row("hcwsamplestgone", location="eastus2"), row("hcwsamplestprod01"))
+    newer = listed(row("hcwsamplestprod01"), hours=1)
+    assert verdicts(judge("region-allowed", IN_CENTRAL, older)) == {"hcwsamplestgone": C, "hcwsamplestprod01": S}
+    for order in ([older, newer], [newer, older]):
+        assert verdicts(judge("region-allowed", IN_CENTRAL, *order)) == {"hcwsamplestprod01": S}  # deleted: not there
+    # a newer list that was cut short may have left the resource out, so it replaces nothing
+    cut = listed(row("hcwsamplestprod01"), hours=1, cut=True)
+    assert verdicts(judge("region-allowed", IN_CENTRAL, older, cut)) == {
+        "hcwsamplestgone": C,
+        "hcwsamplestprod01": S,
+        None: U,
+    }
+
+
+def test_a_list_that_was_cut_short_is_not_the_whole_answer():
+    cut = listed(row("hcwsamplestprod01"), cut=True)
+    result = judge("region-allowed", IN_CENTRAL, cut)
+    assert verdicts(result) == {"hcwsamplestprod01": S, None: U} and result.summary.coverage == 0.5
+    assert "cut short" in result.findings[-1].unknownReason
+    assert verdicts(judge("region-allowed", IN_CENTRAL, listed(cut=True))) == {None: U}
+    # a rule about settings already says "not known" for each resource
+    assert verdicts(judge("tls-minimum", TLS_1_2, cut)) == {"hcwsamplestprod01": U}
+
+
+def test_another_subscriptions_cut_short_list_does_not_matter():
+    here = listed(row("hcwsamplestprod01"))
+    there = listed(row("hcwsamplestelse", location="eastus2", subscription=OTHER), cut=True, subscription=OTHER)
+    assert verdicts(judge("region-allowed", IN_CENTRAL, here, there)) == {"hcwsamplestprod01": S}
+    both = judge("region-allowed", IN_CENTRAL, here, there, subscriptionIds=[HERE, OTHER])
+    assert verdicts(both) == {"hcwsamplestprod01": S, "hcwsamplestelse": C, None: U}
+
+
+def test_a_resource_group_scope_holds_for_listed_rows():
+    record = listed(row("hcwsamplestprod01"), row("hcwsamplestdev01", location="eastus2", group="RG-hcw-sample-DEV"))
+    result = judge("region-allowed", IN_CENTRAL, record, resourceGroupNames=["rg-HCW-sample-prod"])
+    assert verdicts(result) == {"hcwsamplestprod01": S}
+    nothing = judge("region-allowed", IN_CENTRAL, record, resourceGroupNames=["rg-hcw-sample-none"])
+    assert verdicts(nothing) == {None: U}
+
+
+def test_a_scope_by_tag_cannot_be_applied_to_a_list():
+    record = listed(row("hcwsamplestprod01"), row("hcwsamplestprod02", location="eastus2"))
+    for detector_id, expectation in (("region-allowed", IN_CENTRAL), ("tls-minimum", TLS_1_2)):
+        result = judge(detector_id, expectation, record, tagSelectors={"env": "prod"})
+        assert verdicts(result) == {"hcwsamplestprod01": U, "hcwsamplestprod02": U}
+        assert all("does not carry its tags" in f.unknownReason for f in result.findings)
+    # an export that carries the tags settles it: one in, one out
+    tagged = export(
+        {**row("hcwsamplestprod01"), "tags": {"env": "prod"}}, {**row("hcwsamplestprod02"), "tags": {"env": "dev"}}
+    )
+    assert verdicts(judge("region-allowed", IN_CENTRAL, record, tagged, tagSelectors={"env": "prod"})) == {
+        "hcwsamplestprod01": S
+    }
+
+
+def test_an_old_list_is_no_evidence():
+    record = listed(row("hcwsamplestprod01"), hours=-30)  # the claim takes evidence of the last 24 hours
+    assert verdicts(judge("region-allowed", IN_CENTRAL, record)) == {None: U}
+
+
+def test_a_terraform_plan_does_not_answer_for_what_the_list_observed():
+    account = {
+        "id": arm("hcwsamplestprod01"),
+        "name": "hcwsamplestprod01",
+        "resource_group_name": "rg-hcw-sample-prod",
+        "location": "centralus",
+        "tags": {},
+    }
+    planned = uploaded(
+        EvidenceKind.TF_PLAN, plan_of(change_entry("azurerm_storage_account", "st", account, actions=("update",)))
+    )
+    assert verdicts(judge("region-allowed", IN_CENTRAL, planned)) == {"hcwsamplestprod01": S}
+    there = listed(row("hcwsamplestprod01", location="eastus2"), hours=1)
+    assert verdicts(judge("region-allowed", IN_CENTRAL, planned, there)) == {"hcwsamplestprod01": C}

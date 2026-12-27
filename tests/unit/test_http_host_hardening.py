@@ -151,9 +151,11 @@ def test_a_run_keeps_its_record_when_a_later_tool_answers_something_unparseable(
             return await collect(host, ledger, subscription_id=SUBSCRIPTION, now=NOW)
 
     run = asyncio.run(run())
-    assert run.errors == ["tool_error"]
-    assert [s.status for s in run.sources] == ["ok", "tool_error", "ok", "ok", "ok"]
-    assert run.summary == {"evidence": 4, "rows": run.summary["rows"], "errors": 1} and len(ledger.evidence) == 4
+    # group_list is the one that broke; without the groups, the list of what is in them is missing as well
+    assert [s.tool for s in run.sources if s.status == "tool_error"] == ["group_list", "group_resource_list"]
+    assert run.errors == ["tool_error"] * 2
+    assert [s.status for s in run.sources] == ["ok", "tool_error", *["ok"] * 7, "tool_error"]
+    assert run.summary == {"evidence": 8, "rows": run.summary["rows"], "errors": 2} and len(ledger.evidence) == 8
     assert {e.collectionRunId for e in ledger.evidence.values()} == {run.runId}  # every record belongs to this run
 
 
@@ -171,8 +173,9 @@ def test_a_result_nested_too_deeply_to_store_is_a_fixed_code_and_the_run_goes_on
             return await collect(host, ledger, subscription_id=SUBSCRIPTION, now=NOW)
 
     run = asyncio.run(run())
-    assert run.errors == ["tool_error"] and [s.status for s in run.sources][1] == "tool_error"
-    assert len(ledger.evidence) == 4 and run.summary["evidence"] == 4
+    assert [s.tool for s in run.sources if s.status == "tool_error"] == ["group_list", "group_resource_list"]
+    assert run.errors == ["tool_error"] * 2
+    assert len(ledger.evidence) == 8 and run.summary["evidence"] == 8
 
 
 def test_the_tool_answers_a_run_record_with_the_code_not_an_exception(http_host, fake_azmcp):
@@ -186,8 +189,8 @@ def test_the_tool_answers_a_run_record_with_the_code_not_an_exception(http_host,
     answer = asyncio.run(run())
     assert answer.is_error is False, answer.content
     record = answer.structured_content["run"]
-    assert record["errors"] == ["tool_error"] and record["summary"]["evidence"] == 4 == len(ledger.evidence)
-    assert [s["status"] for s in record["sources"]] == ["ok", "tool_error", "ok", "ok", "ok"]
+    assert record["errors"] == ["tool_error"] * 2 and record["summary"]["evidence"] == 8 == len(ledger.evidence)
+    assert [s["status"] for s in record["sources"]] == ["ok", "tool_error", *["ok"] * 7, "tool_error"]
 
 
 def test_a_result_the_engine_refuses_is_recorded_by_the_engines_code_on_every_host(recordings_dir):
@@ -196,7 +199,7 @@ def test_a_result_the_engine_refuses_is_recorded_by_the_engines_code_on_every_ho
     host = RecordedAzureMcpHost.from_directory(recordings_dir)
     run = asyncio.run(collect(host, ledger, subscription_id=SUBSCRIPTION, now=NOW, max_rows=1))
     assert "too_many_rows" in run.errors and len(run.errors) == run.summary["errors"]
-    assert len(ledger.evidence) == run.summary["evidence"] == 5 - len(run.errors)
+    assert len(ledger.evidence) == run.summary["evidence"] == 10 - len(run.errors)
     assert [s.status for s in run.sources][1] == "too_many_rows"
     # a row the engine cannot read is refused the same way, with the engine's own code and no row text
     with pytest.raises(HostError) as raised:
@@ -255,7 +258,8 @@ def test_an_answer_that_says_nothing_is_not_stored_as_an_observation(http_host, 
             return await collect(host, ledger, subscription_id=SUBSCRIPTION, now=NOW)
 
     run = asyncio.run(run())
-    assert run.errors == ["tool_error"] and len(ledger.evidence) == 4
+    assert run.errors == ["tool_error"] and len(ledger.evidence) == 9
+    assert run.sources[0].tool == "subscription_list" and run.sources[0].status == "tool_error"
     assert not [e for e in ledger.evidence.values() if e.payload == {"content": ""}]
 
 
@@ -371,7 +375,7 @@ def test_the_identity_header_never_reaches_the_server_and_the_token_never_reache
             return await collect(host, InMemoryLedger(), subscription_id=SUBSCRIPTION, now=NOW)
 
     asyncio.run(run())
-    assert len(fake_azmcp.requests) == 7 and len(fake_identity.requests) == 2
+    assert len(fake_azmcp.requests) == 13 and len(fake_identity.requests) == 2
     for request in fake_azmcp.requests:
         assert "x-identity-header" not in request["headers"]
         assert FAKE_IDENTITY_HEADER not in json.dumps(request)

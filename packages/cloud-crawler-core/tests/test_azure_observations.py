@@ -471,3 +471,67 @@ def test_a_recommendation_two_queries_return_counts_once():
     both = [answer("advisor_recommendation_list", [row], asked) for asked in (RELIABILITY, RETIREMENTS)]
     result = judged("advisor-findings", NO_OPEN_FINDINGS, both, subscriptions=(SUBSCRIPTION,))
     assert [f.verdict for f in result.findings] == [Verdict.CONTRADICTED]
+
+
+# --- the wider questions a run asks: every category, no impact, at most 100 rows ------------------------------------
+
+CATEGORIES = ("HighAvailability", "Security", "Cost", "Performance", "OperationalExcellence")
+
+
+def asked_for(category: str) -> dict:
+    return {"subscription": SUBSCRIPTION, "category": category, "status": "New", "top": 100}
+
+
+def advice(category: str, impact: str) -> dict:
+    row = recommendation()
+    row["properties"].update(category=category, impact=impact)
+    return row
+
+
+@pytest.mark.parametrize("impact", ["High", "Medium", "Low"])
+@pytest.mark.parametrize("category", CATEGORIES)
+def test_every_category_and_impact_is_answered_by_its_own_list(category, impact):
+    def seen(record, **parameters):
+        findings = judged("advisor-findings", NO_OPEN_FINDINGS, [record], parameters, (SUBSCRIPTION,)).findings
+        return [f.verdict for f in findings]
+
+    wanted = {"category": category, "impact": impact}
+    tool, asked = "advisor_recommendation_list", asked_for(category)
+    assert seen(answer(tool, [advice(category, impact)], asked), **wanted) == [Verdict.CONTRADICTED]
+    assert seen(answer(tool, [], asked), **wanted) == [Verdict.SUPPORTED]
+    # one of another impact is on the list, so none of this impact is a real answer
+    other = "Low" if impact == "High" else "High"
+    assert seen(answer(tool, [advice(category, other)], asked), **wanted) == [Verdict.SUPPORTED]
+    # the first 100 of more: what is on it counts, what is not on it is not known
+    assert seen(answer(tool, [], asked, cut=True), **wanted) == [Verdict.UNKNOWN]
+    assert seen(answer(tool, [advice(category, impact)], asked, cut=True), **wanted) == [
+        Verdict.CONTRADICTED,
+        Verdict.UNKNOWN,
+    ]
+    # and the list of another category says nothing about this one
+    elsewhere = next(c for c in CATEGORIES if c != category)
+    assert seen(answer(tool, [], asked_for(elsewhere)), **wanted) == [Verdict.UNKNOWN]
+
+
+def test_a_narrower_question_still_does_not_answer_a_wider_one():
+    high_only = answer("advisor_recommendation_list", [], {**asked_for("Cost"), "impact": "High"})
+    for impact, verdict in (("High", Verdict.SUPPORTED), ("Low", Verdict.UNKNOWN)):
+        wanted = {"category": "Cost", "impact": impact}
+        [finding] = judged("advisor-findings", NO_OPEN_FINDINGS, [high_only], wanted, (SUBSCRIPTION,)).findings
+        assert finding.verdict is verdict
+
+
+def test_the_two_year_retirement_list_answers_for_two_years_and_not_a_day_more():
+    horizon = f"le:{(NOW + timedelta(days=730)).date().isoformat()}"
+    record = answer("advisor_recommendation_list", [], {**RETIREMENTS, "retirement-date": horizon, "top": 100})
+    for within, verdict in ((730, Verdict.SUPPORTED), (731, Verdict.UNKNOWN)):
+        [finding] = judged(
+            "retirement-exposure", NOTHING_EXPOSED, [record], {"withinDays": within}, (SUBSCRIPTION,)
+        ).findings
+        assert finding.verdict is verdict
+
+
+def test_a_recommendation_keeps_its_explanation():
+    [row] = observed("advisor_recommendation_list.cost", "advisor_recommendation_list").payload["rows"]
+    assert row["description"].startswith("The cache used less") and row["benefits"] == "Lower monthly cost"
+    assert row["learnMoreLink"].startswith("https://learn.microsoft.com/")

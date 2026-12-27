@@ -107,6 +107,7 @@ ZONE_REDUNDANCY = Detector(
     version="1.0.0",
     question="Is the resource zone redundant?",
     parameter_check=check_parameters,
+    parameters=("minimumZones", "instanceSet"),
     readers={
         "microsoft.sql/servers/databases": sql_database,
         "microsoft.storage/storageaccounts": storage_account,

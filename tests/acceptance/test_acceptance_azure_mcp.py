@@ -37,12 +37,12 @@ async def scenario(client: Client, observations_decision: dict) -> None:
     assert collected.is_error is False, collected.content
     run = collected.structured_content["run"]
     assert (
-        run["summary"] == {"evidence": 5, "rows": 7, "errors": 0}
+        run["summary"] == {"evidence": 10, "rows": 24, "errors": 0}
         and collected.structured_content["azureConnectivity"] == "recorded"
     )
     assert ACTOR not in str(collected.content)
     listed = await client.call_tool("evidence_list", {"kind": "azure-mcp-result"})
-    assert listed.structured_content["total"] == 5
+    assert listed.structured_content["total"] == 10
     assert all(
         e["sourceType"] == "azure-mcp" and e["collectionRunId"] == run["runId"]
         for e in listed.structured_content["evidence"]
@@ -88,7 +88,7 @@ async def scenario(client: Client, observations_decision: dict) -> None:
         "collection_run_azure", {"subscriptionId": "00000000-0000-0000-0000-000000000009", "actorId": ACTOR}
     )
     assert refused.is_error is False  # the run completes; failures are recorded per source, never hidden
-    assert refused.structured_content["run"]["errors"] == ["no_recording"] * 4
+    assert refused.structured_content["run"]["errors"] == ["no_recording"] * 8 + ["tool_error"]
 
 
 def test_in_process(observations_decision, recordings_dir, quiet_env):

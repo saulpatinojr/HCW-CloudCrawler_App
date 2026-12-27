@@ -95,9 +95,9 @@ def test_a_hosted_run_collects_under_a_managed_identity(serve_app, quiet_env, ob
 
     collected, listed, evaluated = asyncio.run(run())
     run = collected["run"]
-    assert run["summary"] == {"evidence": 5, "rows": 7, "errors": 0} and collected["azureConnectivity"] == "http"
+    assert run["summary"] == {"evidence": 10, "rows": 24, "errors": 0} and collected["azureConnectivity"] == "http"
     assert run["identityMode"] == "managed-identity" and run["errors"] == []
-    assert listed["total"] == 5
+    assert listed["total"] == 10
     assert all(e["sourceType"] == "azure-mcp" and e["collectionRunId"] == run["runId"] for e in listed["evidence"])
     # the same verdicts the recorded host gives for the same made-up data: the transport changes nothing downstream
     assert evaluated["result"]["summary"] == {
@@ -116,9 +116,10 @@ def test_a_hosted_run_collects_under_a_managed_identity(serve_app, quiet_env, ob
         "client_id": FAKE_IDENTITY_CLIENT_ID,
     }
     assert asked["headers"]["x-identity-header"] == FAKE_IDENTITY_HEADER
-    assert azmcp.methods == ["initialize"] + ["tools/call"] * 5
+    # nine questions, then one for each of the two resource groups (kept as one record)
+    assert azmcp.methods == ["initialize"] + ["tools/call"] * 11
     assert all(r["headers"]["authorization"] == f"Bearer {FAKE_TOKEN}" for r in azmcp.requests)
-    assert health_of(appliance)["ledger"]["evidence"] == 5
+    assert health_of(appliance)["ledger"]["evidence"] == 10
 
 
 def test_an_unreachable_server_is_named_and_nothing_is_written(serve_app, quiet_env):

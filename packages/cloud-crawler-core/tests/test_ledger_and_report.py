@@ -1,16 +1,19 @@
 from __future__ import annotations
 
+import csv
+import io
 from datetime import timedelta
 
 import pytest
 from cloud_crawler_core.drift import evaluate_decision
 from cloud_crawler_core.ids import new_id
 from cloud_crawler_core.ingest import ingest
-from cloud_crawler_core.ledger import InMemoryLedger, NotFound
+from cloud_crawler_core.ledger import KEPT_EVALUATIONS, InMemoryLedger, NotFound
 from cloud_crawler_core.models import (
     Approval,
     ApprovalDecision,
     ContradictionResolution,
+    DecisionStatus,
     EvidenceClass,
     EvidenceKind,
     ProposalStatus,
@@ -20,6 +23,7 @@ from cloud_crawler_core.models import (
     Subject,
 )
 from cloud_crawler_core.report import NOT_AN_AUDIT, bundle
+from core_fixtures import make_decision
 
 
 def test_ledger_round_trip_and_contradiction_merge(decision, sample_export, now):
@@ -130,10 +134,100 @@ def test_bundle_contents(decision, sample_export, now):
     )
     result = evaluate_decision(decision, [record], now=now)
     files = bundle(decision, result)
-    assert set(files) == {"report.md", "report.json", "NOT-AN-AUDIT.md"}
+    assert set(files) == {"report.md", "report.json", "findings.csv", "NOT-AN-AUDIT.md"}
     assert files["NOT-AN-AUDIT.md"] == NOT_AN_AUDIT
     assert "| contradicted |" in files["report.md"] and "hcw-sample-sql-01" in files["report.md"]
     assert "Claim contradicted" in files["report.md"]
     assert '"engine"' in files["report.json"] and decision.decisionId in files["report.json"]
     empty = bundle(decision, evaluate_decision(decision, [], now=now))
     assert "n/a" in empty["report.md"] and "Review proposals" not in empty["report.md"]
+
+
+def exported(sample_export, now):
+    return ingest(
+        kind=EvidenceKind.ARG_EXPORT,
+        evidence_class=EvidenceClass.IMPORTED,
+        payload=sample_export,
+        subject=Subject(scope=ScopeKind.SUBSCRIPTION),
+        provenance=SourceProvenance(sourceType=SourceType.UPLOAD),
+        authenticated=False,
+        now=now,
+    )
+
+
+def test_closing_a_decision_closes_what_was_open_because_of_it_and_nothing_else(decision, sample_export, now):
+    ledger, other = InMemoryLedger(), make_decision()
+    record = ledger.add_evidence(exported(sample_export, now))
+    for each in (decision, other):
+        ledger.add_decision(each)
+        ledger.record(evaluate_decision(each, [record], now=now))
+    [answered] = [p for p in ledger.open_proposals(decision.decisionId)]
+    ledger.update_proposal(answered.model_copy(update={"status": ProposalStatus.APPROVED}))
+    waiting = answered.model_copy(update={"proposalId": new_id("proposal")})
+    ledger.proposals[waiting.proposalId] = waiting
+    later = now + timedelta(hours=1)
+    closed = ledger.close_decision(
+        decision.decisionId, DecisionStatus.SUPERSEDED, now=later, superseded_by=other.decisionId
+    )
+    assert closed is ledger.get_decision(decision.decisionId)
+    assert (closed.status, closed.version) == (DecisionStatus.SUPERSEDED, decision.version + 1)
+    assert closed.supersededBy == other.decisionId and closed.claims == decision.claims
+    mine = [c for c in ledger.contradictions.values() if c.decisionId == decision.decisionId]
+    assert len(mine) == 2 and all(c.resolvedAt == later for c in mine)
+    assert {c.resolution for c in mine} == {ContradictionResolution.DECISION_CHANGED}
+    assert ledger.get_proposal(waiting.proposalId).status is ProposalStatus.EXPIRED
+    assert ledger.get_proposal(answered.proposalId).status is ProposalStatus.APPROVED  # a person's answer stands
+    assert len(ledger.open_contradictions(other.decisionId)) == 2 and len(ledger.open_proposals(other.decisionId)) == 1
+    assert ledger.findings_for(decision.decisionId)  # what was found is kept
+    with pytest.raises(NotFound):
+        ledger.close_decision("dec_missing", DecisionStatus.REJECTED, now=later)
+
+
+def test_past_evaluations_are_kept_oldest_first_up_to_a_limit(decision, now):
+    ledger, other = InMemoryLedger(), make_decision()
+    for hour in range(KEPT_EVALUATIONS + 2):
+        ledger.record(evaluate_decision(decision, [], now=now + timedelta(hours=hour)))
+    ledger.record(evaluate_decision(other, [], now=now))
+    kept = ledger.evaluations[decision.decisionId]
+    assert [e.evaluatedAt for e in kept] == [now + timedelta(hours=h) for h in range(2, KEPT_EVALUATIONS + 2)]
+    assert kept[0].summary.unknown == 1 and kept[0].summary.score is None
+    assert len(ledger.evaluations[other.decisionId]) == 1  # each decision has its own limit
+
+
+def findings_csv(decision, result) -> list[dict[str, str]]:
+    return list(csv.DictReader(io.StringIO(bundle(decision, result)["findings.csv"], newline="")))
+
+
+def test_findings_csv_has_a_row_for_each_finding(decision, sample_export, now):
+    result = evaluate_decision(decision, [exported(sample_export, now)], now=now)
+    rows = findings_csv(decision, result)
+    assert [(r["verdict"], r["resource"]) for r in rows] == [(f.verdict.value, f.resourceId) for f in result.findings]
+    assert {r["severity"] for r in rows} == {"critical"} and {r["checked"] for r in rows} == {now.isoformat()}
+    sql = next(r for r in rows if r["resource"].endswith("/hcw-sample-sql-01"))
+    assert (sql["observed"], sql["expected"]) == (
+        '{"reading": false, "zoneRedundant": false}',
+        '{"zoneRedundant": true}',
+    )
+    [nothing] = findings_csv(decision, evaluate_decision(decision, [], now=now))
+    assert nothing["resource"] == "" and nothing["reason"].startswith("no usable evidence")
+
+
+@pytest.mark.parametrize("start", ["=", "+", "-", "@", "\t", "\r"])
+def test_findings_csv_never_starts_a_cell_with_a_formula(decision, now, start):
+    text = f'{start}HYPERLINK("https://example.test","x")'
+    result = evaluate_decision(decision, [], now=now)
+    result.findings[0].resourceId = result.findings[0].unknownReason = text
+    named = decision.model_copy(update={"claims": [decision.claims[0].model_copy(update={"statement": text})]})
+    [row] = findings_csv(named, result)
+    assert row["resource"] == row["reason"] == row["rule"] == f"'{text}"
+
+
+def test_findings_csv_keeps_commas_quotes_and_line_ends_inside_one_cell(decision, now):
+    text = 'one, "two"\nthree\r\n=four'
+    result = evaluate_decision(decision, [], now=now)
+    result.findings[0].resourceId = text
+    [row] = findings_csv(decision, result)
+    assert row["resource"] == text and None not in row  # no cell spilled over
+    # a finding whose claim is gone is still a row, under the claim's id
+    [orphan] = findings_csv(decision.model_copy(update={"claims": []}), result)
+    assert orphan["rule"] == decision.claims[0].claimId and orphan["severity"] == ""
