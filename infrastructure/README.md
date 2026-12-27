@@ -40,7 +40,7 @@ In PowerShell 7, on the computer that made the deployment:
    You should see your resource groups, recommendations and policies. `tools` lists what else it can be asked.
 
 There is also a web page: `terraform -chdir=infrastructure/terraform/appliance-azure output -raw web_page` prints its
-address. Open it in a browser and choose **Sign in with Microsoft**. It exists from the first image released after 0.2.1.
+address. Open it in a browser and choose **Sign in with Microsoft**. It exists from version 0.3.0 on.
 
 A home address changes now and then. The command then says "Refused (403)": repeat steps 1 and 2. To close it again,
 remove the line and apply.
