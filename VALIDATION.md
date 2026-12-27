@@ -1034,4 +1034,6 @@ waiting for. No real identifier is recorded here.
 | `cleanup.ps1 -Preview` against the live deployment | Listed exactly the 16 items and removed nothing |
 
 **Not verified:** a signed-in person calling the deployed `/mcp` (nothing outside the environment can reach it); the
-same run with Reader removed; `cleanup.ps1` actually removing a deployment.
+same run with Reader removed; `cleanup.ps1` actually removing a deployment (its
+behaviour is tested against stand-ins in `tests/unit/test_cleanup_script.py`). Its limit: an app registration that takes
+longer than a minute to appear in the directory's recycle bin would be reported gone and stay there for 30 days.

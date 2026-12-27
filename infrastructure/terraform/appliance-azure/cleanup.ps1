@@ -45,11 +45,12 @@ $created = @($state.values.root_module.resources | Where-Object mode -EQ 'manage
 # What an earlier run started to remove but could not confirm. Terraform forgets an item as soon as it is deleted, so
 # without this note a second run would never look at it again.
 $noteFile = Join-Path $PSScriptRoot 'cleanup-pending.json'
+$noteHelp = 'It lists what an earlier run still had to check. Look in the Azure portal under App registrations, Deleted applications, for anything left; then move that file to another folder and run this script again. Nothing was removed.'
 $note = $null
 if (Test-Path $noteFile) {
     try { $note = Get-Content $noteFile -Raw | ConvertFrom-Json } catch { }
     if (-not $note.subscription -or -not $note.tenant) {
-        throw "$noteFile cannot be read. It lists what an earlier run still had to check. Nothing was removed."
+        throw "$noteFile cannot be read. $noteHelp"
     }
 }
 if ($created.Count -eq 0 -and -not $note) {
@@ -61,7 +62,7 @@ if ($created.Count -eq 0 -and -not $note) {
 # Everything needed later is read now, because the record is empty once the removal is done.
 $group = $created | Where-Object type -EQ 'azurerm_resource_group' | Select-Object -First 1
 $anyAzureId = ($created | Where-Object { $_.values.id -match '^/subscriptions/' } | Select-Object -First 1).values.id
-$subscription = if ($anyAzureId) { $anyAzureId.Split('/')[2] } elseif ($note) { $note.subscription } else { $env:ARM_SUBSCRIPTION_ID }
+$subscription = if ($group) { $group.values.id.Split('/')[2] } elseif ($note) { $note.subscription } elseif ($anyAzureId) { $anyAzureId.Split('/')[2] } else { $env:ARM_SUBSCRIPTION_ID }
 if (-not $subscription) { throw 'Set $env:ARM_SUBSCRIPTION_ID to the subscription of the deployment first. Nothing was removed.' }
 $env:ARM_SUBSCRIPTION_ID = $subscription
 $tenant = az account show --subscription $subscription --query tenantId -o tsv
@@ -70,7 +71,7 @@ $settings = $state.values.outputs.appliance_settings.value
 foreach ($expected in $settings.CC_ENTRA_TENANT_ID, $note.tenant) {
     if ($expected -and $expected -ne $tenant) { throw 'The deployment belongs to another directory than its subscription does now. Nothing was removed.' }
 }
-if ($note -and $note.subscription -ne $subscription) { throw "$noteFile is about another subscription. Nothing was removed." }
+if ($note -and $note.subscription -ne $subscription) { throw "$noteFile is about another subscription. $noteHelp" }
 
 # One list of what to confirm afterwards: this run's items, and those an earlier run left unconfirmed.
 $toConfirm = [ordered]@{}
@@ -85,6 +86,10 @@ foreach ($item in $created) {
     }
     if ($entry) { $toConfirm[$entry.key] = [pscustomobject]$entry }
 }
+
+# Remembered in the note too: on a second run the registration may be gone from Terraform's record already.
+$signInByHand = if ($note) { [bool]$note.signInByHand }
+else { -not ($created | Where-Object { $_.type -eq 'azuread_application' -and $_.name -eq 'sign_in' }) }
 
 $planFile = Join-Path $PSScriptRoot 'cleanup.tfplan'
 try {
@@ -101,7 +106,7 @@ try {
         Write-Host "`nAn earlier run could not confirm these, so they are finished and checked again:`n"
         foreach ($item in $note.items) { Write-Host "  $($item.kind)  $($item.name)" }
     }
-    if ($created.Count -and -not ($created | Where-Object { $_.type -eq 'azuread_application' -and $_.name -eq 'sign_in' })) {
+    if ($signInByHand) {
         Write-Host "`nNot included: the sign-in app registration ($($settings.CC_ENTRA_AUDIENCE)). It was made by hand, not by this deployment."
     }
     if ($Preview) { Write-Host "`nPreview only: nothing was removed."; exit 0 }
@@ -113,7 +118,7 @@ try {
     }
 
     # Written before anything is deleted, in one step, so that a stop at any later point loses nothing.
-    @{ subscription = $subscription; tenant = $tenant; items = @($toConfirm.Values) } |
+    @{ subscription = $subscription; tenant = $tenant; signInByHand = $signInByHand; items = @($toConfirm.Values) } |
         ConvertTo-Json -Depth 5 | Set-Content "$noteFile.tmp"
     Move-Item "$noteFile.tmp" $noteFile -Force
 
@@ -173,8 +178,10 @@ foreach ($item in $toConfirm.Values) {
     }
     elseif ($item.kind -eq 'role') {
         # The role assignment's own id, looked for among the assignments that still exist on its scope.
-        $found = az role assignment list --subscription $subscription --scope $item.scope --query "[?name=='$($item.name)'] | length(@)" -o tsv
-        if ($LASTEXITCODE -or $found -ne '0') { $left += "role assignment on $($item.scope)" }
+        $found = az role assignment list --subscription $subscription --scope $item.scope --query "[?name=='$($item.name)'] | length(@)" -o tsv 2>&1
+        # A scope that no longer exists has no assignments either. Any other error leaves it unconfirmed.
+        if ($LASTEXITCODE -and "$found" -match 'ResourceGroupNotFound|ScopeNotFound') { continue }
+        if ($LASTEXITCODE -or "$found" -ne '0') { $left += "role assignment on $($item.scope) (answer: $found)" }
     }
 }
 
@@ -187,3 +194,5 @@ if ($left.Count) {
 Remove-Item $noteFile
 if ($created.Count) { Write-Host "`nAll $($created.Count) items are gone. Azure and Entra were both asked." }
 else { Write-Host "`nEverything the earlier run left is gone. Azure and Entra were both asked." }
+# Said outright: otherwise the last az answer would decide the exit code.
+exit 0

@@ -42,7 +42,9 @@ function az {
         if ($env:T_TOKEN_FAILS) { $global:LASTEXITCODE = 1 } else { 'stand-in' }
     }
     elseif ($args[0] -eq 'group') { $env:T_GROUP_EXISTS }
-    elseif ($args[0] -eq 'role') { '0' }
+    elseif ($args[0] -eq 'role') {
+        if ($env:T_ROLE_ERROR) { $global:LASTEXITCODE = 1; $env:T_ROLE_ERROR } else { $env:T_ROLES }
+    }
 }
 $global:round = @{}
 function Invoke-WebRequest {
@@ -87,7 +89,7 @@ class Folder:
         (self.path / name).write_text(json.dumps({"values": values} if values else {}), encoding="utf-8")
 
     def run(self, args: str = "-Yes", **env: str) -> subprocess.CompletedProcess:
-        base = {"T_TENANT": TENANT, "T_GROUP_EXISTS": "false", "T_GRAPH": "late", "T_APPLY_EXIT": "0"}
+        base = {"T_TENANT": TENANT, "T_GROUP_EXISTS": "false", "T_GRAPH": "late", "T_ROLES": "0", "T_APPLY_EXIT": "0"}
         command = f". ./stand-ins.ps1; & ./cleanup.ps1 {args}; exit $LASTEXITCODE"
         return subprocess.run(
             ["pwsh", "-NoProfile", "-NonInteractive", "-Command", command],
@@ -142,6 +144,9 @@ def test_after_a_stop_part_way_the_next_run_still_empties_out_what_was_already_d
     folder.state("after.json")
     second = folder.run()
     assert second.returncode == 0, second.stdout + second.stderr
+    assert "Not included" not in second.stdout, (
+        "the registration was Terraform's own, although it is gone from the record"
+    )
     assert sorted(line.strip() for line in folder.lines("purged.txt")) == ["app-1", "sp-1"]
     assert not folder.pending
 
@@ -167,6 +172,23 @@ def test_not_found_counts_only_after_a_full_minute_of_it(folder):
 def test_a_group_that_is_still_there_is_reported(folder):
     done = folder.run(T_GROUP_EXISTS="true")
     assert done.returncode == 1 and "resource group hcw-sample-rg" in done.stdout and folder.pending
+
+
+@pytest.mark.parametrize(
+    "answer, code", [({"T_ROLES": "1"}, 1), ({"T_ROLE_ERROR": "Forbidden"}, 1), ({"T_ROLE_ERROR": "ScopeNotFound"}, 0)]
+)
+def test_a_role_counts_as_gone_only_when_azure_says_so(folder, answer, code):
+    done = folder.run(**answer)
+    assert done.returncode == code, done.stdout + done.stderr
+    assert folder.pending is bool(code)
+
+
+def test_a_note_about_another_subscription_stops_and_says_what_to_do(folder):
+    note = {"subscription": "00000000-0000-0000-0000-000000000009", "tenant": TENANT, "items": []}
+    (folder.path / "cleanup-pending.json").write_text(json.dumps(note), encoding="utf-8")
+    done = folder.run()
+    assert done.returncode != 0 and "Deleted applications" in " ".join((done.stdout + done.stderr).split())
+    assert not [c for c in folder.lines("calls.txt") if "terraform apply" in c]
 
 
 def test_another_directory_or_an_unreadable_note_stops_before_anything_is_removed(folder):
