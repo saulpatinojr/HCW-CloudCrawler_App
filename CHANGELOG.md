@@ -11,6 +11,12 @@ once, merge one before rebasing the next.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-28
+
+Release 0.5.0 of the App edition and of the engine `cloud-crawler-core`. The web page gets the look that the Hybrid Cloud
+Works website and every HCW app now share: the Raincloud logo, Cloud Crawler's own green and the Figtree font. The engine and
+every verdict are the same as in 0.4.1, and no setting changes.
+
 ### Changed
 
 - **The web page has the new HCW app look.** Cloud Crawler's own green, the Raincloud logo, the Figtree font and a bar of
@@ -18,6 +24,8 @@ once, merge one before rebasing the next.
   every HCW app shares. What the page does and says is unchanged, except that "What it found" is "Found" in the bar. The
   page's browser policy now lets it load its own font and logo (`font-src 'self'`, `img-src 'self'`), and still nothing
   from anywhere else.
+
+- The appliance's libraries move to `fastapi` 0.168.4, `httpx2` 2.18.2 and `mcp` 2.4.1.
 
 ### Security
 

@@ -22,7 +22,7 @@ approved.** Each claim in a decision record is bound to a deterministic detector
 evidence, never written by a model.
 
 > [!IMPORTANT]
-> **Not production.** This is version 0.4.1, the first implementation slice. The image is
+> **Not production.** This is version 0.5.0, the first implementation slice. The image is
 > published and one development deployment has run on Azure (2026-12-26), reachable from listed addresses only, and the
 > ledger is kept in memory only, unless you say where to keep it (`CC_RECORDS_FILE` or `CC_RECORDS_BLOB_URL`)
 > ("What is built today" below and [VALIDATION.md](VALIDATION.md) say exactly what has and has not been exercised).
@@ -555,7 +555,7 @@ this repository, pinned by URL and sha256 (ADR 0002). A release is one tag, and
 **a `v*` tag can never be moved or deleted once it is pushed** (see "Branch
 and tag protection"). Releases are listed at
 [github.com/saulpatinojr/HCW-CloudCrawler_App/releases](https://github.com/saulpatinojr/HCW-CloudCrawler_App/releases);
-a release's page (for example `v0.4.1`) appears there only at the very end of a successful run (until then no release is visible to
+a release's page (for example `v0.5.0`) appears there only at the very end of a successful run (until then no release is visible to
 the public).
 
 **What the checks can and cannot do.** The checks below run on GitHub *after*
@@ -650,7 +650,7 @@ in one pull request (`make lock` updates `uv.lock`).
 
 ### Release steps
 
-1. **Check the changelog, and the pull requests.** `CHANGELOG.md` has the `## [0.4.1] - 2026-12-27` section holding
+1. **Check the changelog, and the pull requests.** `CHANGELOG.md` has the `## [0.5.0] - 2026-12-28` section holding
    everything that ships, and nothing under `[Unreleased]`. If you tag on a different day, change the date in that heading
    in a pull request first (the notes come from that section; a tag is refused while `[Unreleased]` has entries or the
    section has no valid date, and a date more than a week old only gives a warning). Keep both `pyproject.toml` files,
@@ -673,7 +673,7 @@ in one pull request (`make lock` updates `uv.lock`).
    a rehearsal and is never attached to a release) in the artifact `cloud-crawler-core-provenance`. The `attest` job is why this step is required: the attestation steps are the one
    part nothing else can rehearse, and if they fail on the real tag, that tag is lost for good. The price is two permanent
    entries in the public signing log that name `refs/heads/main`; they cannot be mistaken for a release, because the tag
-   run only accepts attestations for `refs/tags/v0.4.1`. Without `-f attest=true` only `build` runs, which is a
+   run only accepts attestations for `refs/tags/v0.5.0`. Without `-f attest=true` only `build` runs, which is a
    cheaper check of the changelog and the build but does not satisfy step 3. If the run is red, read the message, fix
    `main` in a pull request, and run this step again.
 
@@ -696,7 +696,7 @@ in one pull request (`make lock` updates `uv.lock`).
    git switch main
    git pull origin main
    $sha = git rev-parse origin/main
-   uv run python scripts/pre-tag-check.py --sha $sha --tag v0.4.1
+   uv run python scripts/pre-tag-check.py --sha $sha --tag v0.5.0
    ```
 
    (`git pull` only brings your copy up to date; what gets tagged is `$sha`.) The check prints `ok:` lines and ends with
@@ -708,20 +708,20 @@ in one pull request (`make lock` updates `uv.lock`).
    publishes no image. If `main` has moved since the dry run, run step 2 again first. Only after `safe to tag`:
 
    ```powershell
-   git tag -a v0.4.1 $sha -m "cloud-crawler-core 0.4.1"
-   git push origin v0.4.1
+   git tag -a v0.5.0 $sha -m "cloud-crawler-core 0.5.0"
+   git push origin v0.5.0
    ```
 
 4. **Check the result.** The run for the tag is green (all of `build`, `attest` and `release`), and
-   [the release page](https://github.com/saulpatinojr/HCW-CloudCrawler_App/releases/tag/v0.4.1)
-   lists four assets: `cloud_crawler_core-0.4.1-py3-none-any.whl`,
-   `cloud_crawler_core-0.4.1.tar.gz`, `cloud-crawler-core.cdx.json` and the provenance file
-   `cloud_crawler_core-0.4.1.intoto.jsonl`. (`v0.1.0` and `v0.1.1` list three: the provenance file is attached from
+   [the release page](https://github.com/saulpatinojr/HCW-CloudCrawler_App/releases/tag/v0.5.0)
+   lists four assets: `cloud_crawler_core-0.5.0-py3-none-any.whl`,
+   `cloud_crawler_core-0.5.0.tar.gz`, `cloud-crawler-core.cdx.json` and the provenance file
+   `cloud_crawler_core-0.5.0.intoto.jsonl`. (`v0.1.0` and `v0.1.1` list three: the provenance file is attached from
    `v0.2.0` on.) To check where a wheel came from, download it and run
    (bash or PowerShell):
 
    ```bash
-   gh attestation verify cloud_crawler_core-0.4.1-py3-none-any.whl --repo saulpatinojr/HCW-CloudCrawler_App --signer-workflow saulpatinojr/HCW-CloudCrawler_App/.github/workflows/publish-core.yml --source-ref refs/tags/v0.4.1
+   gh attestation verify cloud_crawler_core-0.5.0-py3-none-any.whl --repo saulpatinojr/HCW-CloudCrawler_App --signer-workflow saulpatinojr/HCW-CloudCrawler_App/.github/workflows/publish-core.yml --source-ref refs/tags/v0.5.0
    ```
 
    To check the wheel against the provenance file instead of asking GitHub, download the wheel and the
@@ -729,7 +729,7 @@ in one pull request (`make lock` updates `uv.lock`).
    and an error that starts `Error: verifying with issuer` means the wheel is not the one that was built):
 
    ```bash
-   gh attestation verify cloud_crawler_core-0.4.1-py3-none-any.whl --repo saulpatinojr/HCW-CloudCrawler_App --bundle cloud_crawler_core-0.4.1.intoto.jsonl --signer-workflow saulpatinojr/HCW-CloudCrawler_App/.github/workflows/publish-core.yml --source-ref refs/tags/v0.4.1
+   gh attestation verify cloud_crawler_core-0.5.0-py3-none-any.whl --repo saulpatinojr/HCW-CloudCrawler_App --bundle cloud_crawler_core-0.5.0.intoto.jsonl --signer-workflow saulpatinojr/HCW-CloudCrawler_App/.github/workflows/publish-core.yml --source-ref refs/tags/v0.5.0
    ```
 
    **Not recorded as run** in that form. What was run is recorded in `VALIDATION.md`
@@ -782,7 +782,7 @@ the engine is not adopted yet; nothing to bump" and opens no pull request. The f
 
 ### If a release goes wrong
 
-The tag stays (it cannot be deleted), so version `0.4.1` can only ever mean the commit it was pushed on.
+The tag stays (it cannot be deleted), so version `0.5.0` can only ever mean the commit it was pushed on.
 **What "Re-run failed jobs" does:** it runs the workflow file *as it is in the tagged commit*, and it reuses
 the files built by that run. A fix merged to `main` afterwards cannot reach it. So a re-run helps only when the failure
 was temporary (a network error, a GitHub outage); it cannot fix a mistake in the workflow, the scripts or the changelog.
@@ -806,14 +806,14 @@ the next version when `build` and `attest` were green on the tag run, the `relea
 public. It creates the release for the same tag from the same files, with your own GitHub sign-in instead of the workflow's
 token. The run's artifact is kept for 90 days. bash (Git Bash on Windows works), from a clone of this repository on `main`,
 with the id of the tag run from `gh run list --repo saulpatinojr/HCW-CloudCrawler_App --workflow publish-core.yml --event push --limit 5`
-(use the run for `v0.4.1`; call its id `RUN`):
+(use the run for `v0.5.0`; call its id `RUN`):
 
 ```bash
 gh run download RUN --repo saulpatinojr/HCW-CloudCrawler_App -n cloud-crawler-core-release-files -D release-files
 gh run download RUN --repo saulpatinojr/HCW-CloudCrawler_App -n cloud-crawler-core-provenance -D release-files/provenance
 (cd release-files && sha256sum --check --strict SHA256SUMS)
-python scripts/release-publish.py verify-attestations --dir release-files/dist --repo saulpatinojr/HCW-CloudCrawler_App --workflow .github/workflows/publish-core.yml --source-ref refs/tags/v0.4.1 --source-digest "$(git rev-parse 'v0.4.1^{commit}')" --provenance-dir release-files/provenance
-python scripts/release-publish.py publish --repo saulpatinojr/HCW-CloudCrawler_App --tag v0.4.1 --dir release-files
+python scripts/release-publish.py verify-attestations --dir release-files/dist --repo saulpatinojr/HCW-CloudCrawler_App --workflow .github/workflows/publish-core.yml --source-ref refs/tags/v0.5.0 --source-digest "$(git rev-parse 'v0.5.0^{commit}')" --provenance-dir release-files/provenance
+python scripts/release-publish.py publish --repo saulpatinojr/HCW-CloudCrawler_App --tag v0.5.0 --dir release-files
 ```
 
 The second download is the provenance file, which exists only for a tag run made after `v0.1.1` (the script refuses to

@@ -3,4 +3,4 @@
 Seeded in HCW-CloudCrawler_App and adopted by HCW-CloudCrawler_AddOn unchanged (ADR 0002).
 """
 
-__version__ = "0.4.1"
+__version__ = "0.5.0"
