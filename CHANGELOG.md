@@ -11,6 +11,14 @@ once, merge one before rebasing the next.
 
 ## [Unreleased]
 
+### Changed
+
+- **The web page has the new HCW app look.** Cloud Crawler's own green, the Raincloud logo, the Figtree font and a bar of
+  places at the side, which stands along the foot of a phone. The colors come from `theme.css`, the design file that
+  every HCW app shares. What the page does and says is unchanged, except that "What it found" is "Found" in the bar. The
+  page's browser policy now lets it load its own font and logo (`font-src 'self'`, `img-src 'self'`), and still nothing
+  from anywhere else.
+
 ### Security
 
 - Two new flaws in SQLite's full-text search, CVE-2026-154739 and CVE-2026-154740, are reviewed and accepted until

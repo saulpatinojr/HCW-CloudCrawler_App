@@ -1,0 +1,116 @@
+/*
+ * The HCW app suite: one design file for NetworkEyes, MigrateOrchestrator,
+ * CloudCrawler and CloudAssessor. Every app's repository holds this same file.
+ * To change it, change it in all of them.
+ *
+ * An app names itself once: <html data-app="networkeyes">. Its color is the
+ * one thing that sets it apart; the font, the logo, the grays, the corners and
+ * the spacing are the same in every app and on hybridcloudworks.com.
+ *
+ * The theme follows the computer. A page that has to follow something else
+ * sets the class `dark` or `light` on <html>.
+ *
+ * `primary` is the main action and links, `soft` what is chosen, `rail` the
+ * bar of places, `pill` the open one, `tone` shapes only, never words.
+ * Spacing: 0 2 4 8 12 16 24 32 40 48 64 px. Text: 13 14 16 18 20 24 30 36 px.
+ */
+@font-face {
+  font-family: 'Figtree';
+  src: url('figtree.woff2') format('woff2');
+  font-weight: 300 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f9fafc, #121315);
+  --card: light-dark(#ffffff, #1a1c20);
+  --low: light-dark(#f4f6f9, #222429);
+  --mid: light-dark(#edeef3, #2d2f35);
+  --line: light-dark(#e4e6ec, #2d2f35);
+  --edge: light-dark(#71747e, #8b8e98);
+  --ink: light-dark(#191a20, #f4f6f9);
+  --ink-2: light-dark(#52555e, #bbbdc4);
+
+  --primary: light-dark(#3d497b, #b8c6f2);
+  --on-primary: light-dark(#ffffff, #1e243f);
+  --soft: light-dark(#d6dffa, #353e5f);
+  --on-soft: light-dark(#232b4c, #dde4f9);
+  --tone: light-dark(#b0bce5, #55618c);
+  --rail: light-dark(#e7ecfd, #212531);
+  --on-rail: light-dark(#232b4c, #dde4f9);
+  --pill: light-dark(#b9c7f3, #46517a);
+  --on-pill: light-dark(#191a20, #ffffff);
+
+  /* What was found. Always beside a word or a shape, never the color alone. */
+  --bad: light-dark(#ba1a1a, #ffb4ab);
+  --on-bad: light-dark(#ffffff, #690005);
+  --warn: light-dark(#7a5200, #ffdfa6);
+  --good: light-dark(#37652d, #aed4a6);
+  --sev-critical: light-dark(#ba1a1a, #ffb4ab);
+  --sev-high: light-dark(#d9807a, #c9605a);
+  --sev-medium: light-dark(#d79a1e, #c08a22);
+  --sev-low: light-dark(#71747e, #8b8e98);
+
+  --r-card: 24px;
+  --r-in: 16px;
+  --r-field: 12px;
+  --r-btn: 24px;
+  --r-rail: 32px;
+  --shadow: 0 8px 32px rgb(25 26 32 / 0.16);
+
+  --font: 'Figtree', system-ui, -apple-system, 'Segoe UI Variable', 'Segoe UI', Roboto, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+
+:root.light {
+  color-scheme: light;
+}
+
+:root.dark {
+  color-scheme: dark;
+}
+
+[data-app='networkeyes'] {
+  --primary: light-dark(#006569, #96d4d8);
+  --on-primary: light-dark(#ffffff, #002d30);
+  --soft: light-dark(#c3e8ea, #08494c);
+  --on-soft: light-dark(#003638, #cfebec);
+  --tone: light-dark(#90cacd, #2f7276);
+  --rail: light-dark(#dcf2f3, #17292a);
+  --on-rail: light-dark(#003638, #cfebec);
+  --pill: light-dark(#a5d9dc, #0d5c60);
+}
+
+[data-app='migrateorchestrator'] {
+  --primary: light-dark(#8c3458, #faaec7);
+  --on-primary: light-dark(#ffffff, #421326);
+  --soft: light-dark(#ffd2df, #63293f);
+  --on-soft: light-dark(#4e162e, #fed9e4);
+  --tone: light-dark(#eda6bd, #8f4a64);
+  --rail: light-dark(#fee6ed, #331e25);
+  --on-rail: light-dark(#4e162e, #fed9e4);
+  --pill: light-dark(#fbb9cd, #7a3a52);
+}
+
+[data-app='cloudcrawler'] {
+  --primary: light-dark(#37652d, #aed4a6);
+  --on-primary: light-dark(#ffffff, #152d10);
+  --soft: light-dark(#d1e8cb, #2b4924);
+  --on-soft: light-dark(#193612, #d9ebd5);
+  --tone: light-dark(#a6c99f, #4d7344);
+  --rail: light-dark(#e4f2e1, #1e291c);
+  --on-rail: light-dark(#193612, #d9ebd5);
+  --pill: light-dark(#b7d9b0, #3a5f32);
+}
+
+[data-app='cloudassessor'] {
+  --primary: light-dark(#733f83, #e0b5ee);
+  --on-primary: light-dark(#ffffff, #35193d);
+  --soft: light-dark(#efd5f7, #52305c);
+  --on-soft: light-dark(#3f1e49, #f1dcf7);
+  --tone: light-dark(#d5ade1, #7c5488);
+  --rail: light-dark(#f6e6fb, #2c2030);
+  --on-rail: light-dark(#3f1e49, #f1dcf7);
+  --pill: light-dark(#e2bdee, #694275);
+}

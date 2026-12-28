@@ -209,7 +209,8 @@ function drawOverview() {
           make("div", { class: "soft small" }, `A rule that could not be checked lowers this number, never the score.${nothing ? ` ${nothing === 1 ? "One rule has" : `${nothing} rules have`} nothing to check.` : ""}`))),
       ruleList([...d.rules].sort((a, b) => WORST.indexOf(a.verdict) - WORST.indexOf(b.verdict))), history(d) || "");
   }));
-  $("waiting").textContent = open ? ` (${open})` : "";
+  $("waiting").textContent = open || "";
+  $("waiting").closest("a").ariaLabel = open ? `Reviews, ${open} waiting` : null;
   const next = [];
   if (!live.length) {
     const drafts = state.decisions.some((d) => d.status === "draft" || d.status === "proposed");

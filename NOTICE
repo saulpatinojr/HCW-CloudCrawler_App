@@ -27,6 +27,9 @@ Samples and test data are fictional: subscription 00000000-0000-0000-0000-000000
 storage accounts, whose names Azure forbids a hyphen in, are hcwsamplest*). Nothing in samples/ was exported from a real
 tenant.
 
+The web page's font, Figtree (src/cloud_crawler_appliance/web/files/figtree.woff2), is by The Figtree Project Authors, under
+the SIL Open Font License 1.1 (figtree-OFL.txt beside it).
+
 Microsoft, Azure and Entra are trademarks of Microsoft Corporation. This project is not affiliated with or endorsed by
 Microsoft. Cloud Crawler is not production software, and every report bundle it produces says it is not an audit, not
 a compliance attestation and not a security assessment.
