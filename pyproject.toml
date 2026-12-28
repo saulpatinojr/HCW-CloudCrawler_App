@@ -10,7 +10,7 @@ dependencies = [
   "fastapi==0.168.3",
   "uvicorn==0.58.0",
   "pydantic==2.14.4",
-  "mcp==2.3.0",
+  "mcp==2.4.1",
   # The HTTP client the mcp SDK already brings. Named here because the hosted Azure MCP connection imports it itself.
   "httpx2==2.18.2",
   "pyjwt[crypto]==2.15.1",
