@@ -186,7 +186,7 @@ wheels = [
 
 [[package]]
 name = "cloud-crawler-appliance"
-version = "0.4.1"
+version = "0.5.0"
 source = { editable = "." }
 dependencies = [
     { name = "cloud-crawler-core" },
@@ -229,7 +229,7 @@ dev = [
 
 [[package]]
 name = "cloud-crawler-core"
-version = "0.4.1"
+version = "0.5.0"
 source = { editable = "packages/cloud-crawler-core" }
 dependencies = [
     { name = "pydantic" },
