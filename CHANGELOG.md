@@ -11,6 +11,12 @@ once, merge one before rebasing the next.
 
 ## [Unreleased]
 
+### Changed
+
+- **The README pictures have the new HCW app look.** The banner (`.github/assets/banner.svg`) is redrawn in Cloud
+  Crawler's own green, with the Raincloud logo and the Figtree lettering, and it follows the reader's light or dark
+  setting. The banner's description and the badge colors follow. No behavior changes.
+
 ## [0.5.0] - 2026-12-28
 
 Release 0.5.0 of the App edition and of the engine `cloud-crawler-core`. The web page gets the look that the Hybrid Cloud
