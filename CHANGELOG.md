@@ -13,6 +13,9 @@ once, merge one before rebasing the next.
 
 ### Changed
 
+- **The logo file no longer carries an embedded file-credential record.**
+  `src/cloud_crawler_appliance/web/files/logo.svg` held a C2PA record that the tool that saved it had added. Only that
+  metadata is gone: the drawing is the same, and the file goes from 8.3 KB to 0.6 KB. No behavior changes.
 - **The README pictures have the new HCW app look.** The banner (`.github/assets/banner.svg`) is redrawn in Cloud
   Crawler's own green, with the Raincloud logo and the Figtree lettering, and it follows the reader's light or dark
   setting. The banner's description and the badge colors follow. No behavior changes.
