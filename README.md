@@ -1,5 +1,5 @@
 <p align="center">
-  <img src=".github/assets/banner.svg" width="100%" alt="Cloud Crawler banner: the product name and the line &quot;Architecture decisions, checked against what Azure actually reports&quot; beside a small network of amber nodes on a dark grid, with the Hybrid Cloud Works wordmark.">
+  <img src=".github/assets/banner.svg" width="100%" alt="Cloud Crawler banner in the app's own green: the Hybrid Cloud Works logo and name, the product name and the words 'Architecture decisions, checked against what Azure actually reports', beside a decision with three claims, two that hold and one that does not. It has a light and a dark version.">
 </p>
 
 # HCW Cloud Crawler, App edition
@@ -8,7 +8,7 @@
 [![security](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/workflows/security.yml/badge.svg)](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/workflows/security.yml)
 [![CodeQL](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/workflows/codeql.yml/badge.svg)](https://github.com/saulpatinojr/HCW-CloudCrawler_App/actions/workflows/codeql.yml)
 ![Python 3.15](https://img.shields.io/badge/python-3.15-3776AB)
-![Azure MCP Server 3.0.0](https://img.shields.io/badge/Azure%20MCP%20Server-3.0.0%20pinned-F59E0B)
+![Azure MCP Server 3.0.0](https://img.shields.io/badge/Azure%20MCP%20Server-3.0.0%20pinned-37652D)
 ![status: not production](https://img.shields.io/badge/status-not%20production-94A3B8)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
