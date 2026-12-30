@@ -8,9 +8,17 @@ on:
   schedule: [{ cron: "23 6 * * 1" }]
 permissions:
   contents: read
+# One run at a time for each pull request: a newer push to it cancels the older run, whose result nobody needs
+# any more. A push to a branch is different: its group is named after the commit, so every merged commit on main
+# keeps a run of its own and the next merge can never cancel it. Any other run (started by hand, or on a
+# schedule) waits for the one before it and is never cancelled part-way.
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   secret-scan:
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read # gitleaks-action lists the pull request's commits
@@ -21,6 +29,7 @@ jobs:
         env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
   pip-audit:
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { persist-credentials: false }

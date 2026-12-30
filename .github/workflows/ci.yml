@@ -16,12 +16,20 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# One run at a time for each pull request: a newer push to it cancels the older run, whose result nobody needs
+# any more. A push to a branch is different: its group is named after the commit, so every merged commit on main
+# keeps a run of its own and the next merge can never cancel it. Any other run (started by hand, or on a
+# schedule) waits for the one before it and is never cancelled part-way.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   UV_VERSION: "0.13.8"
   PYTHON_VERSION: "3.15"
 jobs:
   lint:
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { persist-credentials: false }
@@ -129,6 +137,7 @@ jobs:
 
   test:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { persist-credentials: false }
@@ -142,6 +151,7 @@ jobs:
         with: { name: coverage, path: coverage.xml, if-no-files-found: error }
   contract:
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { persist-credentials: false }
@@ -175,6 +185,7 @@ jobs:
         run: terraform -chdir=infrastructure/terraform/appliance-azure test
   image:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     needs: [lint]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

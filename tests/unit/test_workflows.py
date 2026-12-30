@@ -358,3 +358,41 @@ def test_dependabot_never_edits_the_generated_export():
     config = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
     uv_block = config.split('package-ecosystem: "uv"', 1)[1]
     assert re.search(r'(?m)^    exclude-paths:\n      - "requirements\.lock\.txt"$', uv_block)
+
+
+PER_COMMIT_ON_PUSH = "${{ github.event_name == 'push' && github.sha || github.ref }}"
+
+
+def test_every_workflow_has_a_concurrency_group_and_every_job_a_time_limit():
+    """Without `concurrency` two runs for one pull request both run to the end; without `timeout-minutes` a job that
+    hangs runs for GitHub's default of six hours."""
+    for name in sorted(EXPECTED):
+        body = text(name)
+        head = body.split("\njobs:\n")[0]
+        assert re.search(r"(?m)^concurrency:\n  group: \S.*\n  cancel-in-progress: \S.*$", head), name
+        listed = jobs(body)
+        assert listed, name
+        for job, lines in listed.items():
+            assert re.search(r"(?m)^    timeout-minutes: \d+$", lines.split("    steps:")[0]), f"{name}: {job}"
+
+
+@pytest.mark.parametrize(
+    ("name", "prefix"),
+    [
+        ("ci.yml", "ci"),
+        ("security.yml", "security"),
+        ("dependency-review.yml", "dependency-review"),
+        ("codeql.yml", "codeql"),
+        ("image-scan.yml", "image-scan"),
+    ],
+)
+def test_a_run_on_main_is_never_cancelled_and_a_newer_push_replaces_a_pull_request_run(name, prefix):
+    """The group of a push is named after its commit, so the next merge can neither cancel the run of the commit before
+    it nor take its place in the queue. Only a pull request's older run is cancelled."""
+    head = text(name).split("\njobs:\n")[0]
+    block = (
+        "concurrency:\n"
+        f"  group: {prefix}-${{{{ github.workflow }}}}-{PER_COMMIT_ON_PUSH}\n"
+        "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}"
+    )
+    assert block in head

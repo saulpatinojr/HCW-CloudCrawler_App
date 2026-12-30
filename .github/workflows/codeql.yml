@@ -20,9 +20,12 @@ on:
 permissions:
   contents: read
 
+# One run at a time for each pull request: a newer push to it cancels the older run. A push to main is in a group
+# named after its commit, so the next merge can never cancel its analysis or take its place (a cancelled analysis
+# uploads nothing). The Monday run waits its turn and is never cancelled.
 concurrency:
-  group: codeql-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: codeql-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   analyze:
