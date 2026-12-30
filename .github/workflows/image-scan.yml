@@ -18,9 +18,12 @@ on:
       - ".github/workflows/image-scan.yml"
 permissions:
   contents: read
+# One run at a time for each pull request: a newer push to it cancels the older run. The weekly run and a run
+# started by hand wait for each other and are never cancelled part-way (this workflow has no push trigger; the
+# group is written the same way as in ci.yml).
 concurrency:
-  group: image-scan-${{ github.ref }}
-  cancel-in-progress: true
+  group: image-scan-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   trivy:
     name: Trivy scan of the appliance image

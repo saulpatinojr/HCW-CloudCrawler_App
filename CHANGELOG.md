@@ -20,6 +20,8 @@ once, merge one before rebasing the next.
   run waits its turn. The six jobs that had no `timeout-minutes` (`lint`, `test`, `contract` and `image` in `ci.yml`,
   `secret-scan` and `pip-audit` in `security.yml`) now have one; without it a job that hangs runs for GitHub's default
   of six hours. They get 5 or 10 minutes, about three times their longest successful run in the last 30 runs or more.
+  `codeql.yml` and `image-scan.yml` had an older block in which a newer run cancelled any run on the same branch, so a
+  merge cancelled the CodeQL analysis of the merge before it; they now follow the same rule.
   The release workflows already had both and are unchanged. No job is renamed, so the required checks are the same.
   `tests/unit/test_workflows.py` holds the blocks and the limits. `VALIDATION.md` has what was run.
 - **The logo file no longer carries an embedded file-credential record.**

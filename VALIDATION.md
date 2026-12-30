@@ -1166,7 +1166,8 @@ no fix: CVE-2026-154739 and CVE-2026-154740. They were reviewed afterwards, on 2
 
 ## Ran for the workflow concurrency groups and job time limits (2026-12-30)
 
-Three workflows got a `concurrency` block and six jobs got `timeout-minutes`; no code that the appliance or the engine
+Three workflows got a `concurrency` block and six jobs got `timeout-minutes`; `codeql.yml` and `image-scan.yml`, whose
+older block let a newer run cancel a run on `main`, got the same rule; no code that the appliance or the engine
 runs changed. Run on Windows with the computer's own Python 3.15.2, pytest and PyYAML, without `uv sync`, so only the
 checks that need no installed packages ran.
 
@@ -1174,8 +1175,8 @@ checks that need no installed packages ran.
 | --- | --- | --- |
 | Job durations the limits come from | `gh api repos/saulpatinojr/HCW-CloudCrawler_App/actions/workflows/ci.yml/runs?per_page=30` and each run's `/jobs`; the same for `security.yml` | 30 runs each (2026-12-27 to 2026-12-30). Longest successful run: `lint` 26 s, `test` 141 s, `contract` 35 s, `image` 58 s, `secret-scan` 12 s, `pip-audit` 27 s |
 | Every workflow file parses | `yaml.safe_load` on the eleven files under `.github/workflows` | All parsed; 0 workflows without `concurrency`, 0 jobs without `timeout-minutes` |
-| Workflow rules | `python -m pytest -q --noconftest tests/unit/test_workflows.py tests/unit/test_workflow_runtime_setup.py tests/unit/test_publish_images.py tests/unit/test_register_expiry.py` | 1273 passed, 93 failed. `main` without this change: 1269 passed and the same 93 failed. The four more passes are the new tests |
-| Unit and security suites | `python -m pytest -q --noconftest --continue-on-collection-errors tests/unit tests/security` | 1666 passed, 124 failed, 20 errors. `main` without this change: 1662 passed and the same 124 failures and 20 errors |
+| Workflow rules | `python -m pytest -q --noconftest tests/unit/test_workflows.py tests/unit/test_workflow_runtime_setup.py tests/unit/test_publish_images.py tests/unit/test_register_expiry.py` | 1275 passed, 93 failed. `main` without this change: 1269 passed and the same 93 failed. The six more passes are the new tests |
+| Unit and security suites | `python -m pytest -q --noconftest --continue-on-collection-errors tests/unit tests/security` | Before `codeql.yml` and `image-scan.yml` were changed: 1666 passed, 124 failed, 20 errors; `main` without this change: 1662 passed and the same 124 failures and 20 errors. After: 1666 passed, 126 failed, 20 errors. The two more failures (`test_a_redirect_is_not_followed_so_the_token_stays_here`, which starts a local server, and `test_the_protect_main_payload_is_the_live_policy`, which asks GitHub) both passed when run on their own straight afterwards |
 | Required checks | `gh api repos/saulpatinojr/HCW-CloudCrawler_App/rulesets/25778314` | `lint`, `test`, `contract`, `pip-audit`, `secret-scan`, `image`, `terraform`; no job is renamed |
 
 The failures and errors are this computer's, not the change's: the 20 errors are test files that import packages not

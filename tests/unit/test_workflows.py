@@ -378,7 +378,13 @@ def test_every_workflow_has_a_concurrency_group_and_every_job_a_time_limit():
 
 @pytest.mark.parametrize(
     ("name", "prefix"),
-    [("ci.yml", "ci"), ("security.yml", "security"), ("dependency-review.yml", "dependency-review")],
+    [
+        ("ci.yml", "ci"),
+        ("security.yml", "security"),
+        ("dependency-review.yml", "dependency-review"),
+        ("codeql.yml", "codeql"),
+        ("image-scan.yml", "image-scan"),
+    ],
 )
 def test_a_run_on_main_is_never_cancelled_and_a_newer_push_replaces_a_pull_request_run(name, prefix):
     """The group of a push is named after its commit, so the next merge can neither cancel the run of the commit before
