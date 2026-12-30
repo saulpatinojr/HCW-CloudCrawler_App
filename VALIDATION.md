@@ -1163,3 +1163,27 @@ Fixes only. Nothing was deployed: there is no deployment since the removal above
 the real Entra (see above). The image scan of this release warned about two vulnerabilities in the base image's SQLite library that have
 no fix: CVE-2026-154739 and CVE-2026-154740. They were reviewed afterwards, on 2026-12-27; the reasons are in
 `.trivyignore.yaml`.
+
+## Ran for the workflow concurrency groups and job time limits (2026-12-30)
+
+Three workflows got a `concurrency` block and six jobs got `timeout-minutes`; no code that the appliance or the engine
+runs changed. Run on Windows with the computer's own Python 3.15.2, pytest and PyYAML, without `uv sync`, so only the
+checks that need no installed packages ran.
+
+| What | Command | Result |
+| --- | --- | --- |
+| Job durations the limits come from | `gh api repos/saulpatinojr/HCW-CloudCrawler_App/actions/workflows/ci.yml/runs?per_page=30` and each run's `/jobs`; the same for `security.yml` | 30 runs each (2026-12-27 to 2026-12-30). Longest successful run: `lint` 26 s, `test` 141 s, `contract` 35 s, `image` 58 s, `secret-scan` 12 s, `pip-audit` 27 s |
+| Every workflow file parses | `yaml.safe_load` on the eleven files under `.github/workflows` | All parsed; 0 workflows without `concurrency`, 0 jobs without `timeout-minutes` |
+| Workflow rules | `python -m pytest -q --noconftest tests/unit/test_workflows.py tests/unit/test_workflow_runtime_setup.py tests/unit/test_publish_images.py tests/unit/test_register_expiry.py` | 1273 passed, 93 failed. `main` without this change: 1269 passed and the same 93 failed. The four more passes are the new tests |
+| Unit and security suites | `python -m pytest -q --noconftest --continue-on-collection-errors tests/unit tests/security` | 1666 passed, 124 failed, 20 errors. `main` without this change: 1662 passed and the same 124 failures and 20 errors |
+| Required checks | `gh api repos/saulpatinojr/HCW-CloudCrawler_App/rulesets/25778314` | `lint`, `test`, `contract`, `pip-audit`, `secret-scan`, `image`, `terraform`; no job is renamed |
+
+The failures and errors are this computer's, not the change's: the 20 errors are test files that import packages not
+installed here; 122 failures are tests that run bash scripts or start the appliance (`test_publish_images.py`,
+`test_check_versions.py`, `test_image_scan.py`, `test_startup_refusal.py`); one creates a symbolic link, which Windows
+refuses without administrator rights (`test_a_version_file_is_read_only_inside_the_checkout_and_by_its_usual_name`).
+
+**Not verified:** `actionlint`, `zizmor`, `yamllint`, `ruff` and the full test suite with its coverage gate (none can run
+on this computer; they run in CI on the pull request). How GitHub groups and cancels real runs shows only after the
+merge: two pushes to one pull request, and two merges close together. A time limit counts from when a job starts on a
+runner, not from when it is queued.

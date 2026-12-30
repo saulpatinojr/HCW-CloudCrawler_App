@@ -14,6 +14,12 @@ on:
 permissions:
   contents: read
 
+# One run at a time for each pull request: a newer push to it cancels the older run, whose result nobody needs
+# any more. The group is written the same way as in the other workflows here; this one only runs on pull requests.
+concurrency:
+  group: dependency-review-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   dependency-review:
     runs-on: ubuntu-26.04
