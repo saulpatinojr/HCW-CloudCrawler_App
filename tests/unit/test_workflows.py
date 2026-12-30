@@ -25,7 +25,6 @@ EXPECTED = {
     "publish-core.yml",
     "publish-images.yml",
     "register-expiry.yml",
-    "rehearse-self-merging-pr.yml",
     "repository-admin.yml",
     "security.yml",
 }

@@ -82,8 +82,7 @@ jobs:
           zizmor --version
           args=(--offline --format=github)
           if [ -f .github/zizmor.yml ]; then args+=(--config .github/zizmor.yml); fi
-          # .github/actions too: the composite action there is handed the App key.
-          zizmor "${args[@]}" .github/workflows .github/actions
+          zizmor "${args[@]}" .github/workflows
 
       - name: hadolint
         if: ${{ !cancelled() && steps.lint-tools.outcome == 'success' }}

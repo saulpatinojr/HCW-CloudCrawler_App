@@ -1163,3 +1163,21 @@ Fixes only. Nothing was deployed: there is no deployment since the removal above
 the real Entra (see above). The image scan of this release warned about two vulnerabilities in the base image's SQLite library that have
 no fix: CVE-2026-154739 and CVE-2026-154740. They were reviewed afterwards, on 2026-12-27; the reasons are in
 `.trivyignore.yaml`.
+
+## Ran for removing the self-merging pull request rehearsal (2026-12-30)
+
+Files removed and four small edits; no code that the appliance or the engine runs changed. Run on Windows with the
+computer's own Python 3.15.2 and pytest 9.2.0, without `uv sync`, so only the checks that need no installed packages ran.
+
+| What | Command | Result |
+| --- | --- | --- |
+| Workflow rules, runtime set-up and uv pins | `python -m pytest -q --noconftest tests/unit/test_workflows.py tests/unit/test_workflow_runtime_setup.py tests/unit/test_check_uv_pins.py` | 1263 passed, 1 failed: `test_a_version_file_is_read_only_inside_the_checkout_and_by_its_usual_name` makes a symbolic link in a temporary folder of its own, which Windows refused here (`WinError 1314`); it reads none of the changed files |
+| Release version guard | `python scripts/check-release-version.py` | `release version consistent: 0.5.0` |
+| Image pins | `bash scripts/check-versions.sh` | Both lines `ok` |
+| The two edited YAML files parse | `yaml.safe_load` on `.github/workflows/ci.yml` and `.github/dependabot.yml` | Both parsed |
+| Who used the action | `git grep "self-merging-pr"` over `.github/workflows` | Only the removed rehearsal named it |
+| Run history of the rehearsal | `gh api repos/saulpatinojr/HCW-CloudCrawler_App/actions/workflows/rehearse-self-merging-pr.yml/runs` | Two runs ever, both on 2026-10-25, both successful |
+
+**Not verified:** `actionlint`, `zizmor`, `yamllint`, `ruff` and the full test suite (none is installed on this computer;
+they run in CI on the pull request). Whether Dependabot still reads the workflows after `directories` became
+`directory: "/"` shows only on its next weekly run.
