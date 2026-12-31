@@ -296,6 +296,7 @@ def test_a_release_becomes_public_only_after_download_check_verify_and_the_draft
     order = [next(n for n, step in enumerate(body) if marker in step) for marker in markers]
     assert order == sorted(order) and len(set(order)) == 4, "download, sha256, verify the attestations, then publish"
     assert order[-1] == len(body) - 1, "publishing is the last step of the release job"
+    assert '--source-digest "$SOURCE_DIGEST"' in body[-1] and 'SOURCE_DIGEST: "${{ github.sha }}"' in body[-1]
     assert '--tag "$TAG"' in body[-1] and "--dir release-files" in body[-1]
 
 

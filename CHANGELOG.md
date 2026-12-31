@@ -56,6 +56,22 @@ once, merge one before rebasing the next.
   Migrate Orchestrator App stays, because its weekly `rules-refresh.yml` uses it. To bring it back, copy the action and
   the rehearsal from that repository.
 
+### Fixed
+
+- **The release job no longer says "nothing was made public" when it cannot know.** `scripts/release-publish.py` sends one
+  request that makes the draft public. If GitHub's answer was lost, the script said that nothing was public and to delete
+  the release, although it could be public already; an answer a moment old also failed the job. Now it reads the release
+  again for up to about two minutes and goes by what it shows. If it still cannot tell, it says the release may be
+  public, and to delete only an entry marked "Draft". It says the same when it stops before its own request, because a
+  person can press Publish on the draft while the script waits. That matters more since GitHub's immutable releases setting (which
+  locks a published release) is on: the tag of a deleted release can never be used for a release again. Three smaller
+  changes in the same script: before it publishes, it checks that the tag still points at the commit that was built
+  (`--source-digest`); a file for which GitHub reports no sha256 now stops the release instead of printing a notice;
+  and the hint about workflow permission appears only for a real HTTP 403 or 404. The `release` job may now take 25
+  minutes, so that it is not cut off while the script waits. The README gives one rule (a published release is never
+  deleted; ship the next version) and the commands to check a public release by hand. The files of a release and their
+  names are the same.
+
 ## [0.5.0] - 2026-12-28
 
 Release 0.5.0 of the App edition and of the engine `cloud-crawler-core`. The web page gets the look that the Hybrid Cloud

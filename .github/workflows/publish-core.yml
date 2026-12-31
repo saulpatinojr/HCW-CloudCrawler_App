@@ -16,7 +16,8 @@
 #                              as a second workflow artifact, because this job cannot write to the repository.
 #   release  (contents: write; a tag only)  verify the attestations and the provenance file again against the
 #                              downloaded files, create the GitHub Release as a DRAFT with the wheel, sdist, SBOM and
-#                              provenance file, check that it holds exactly those four files, and only then make it
+#                              provenance file, check that it holds exactly those four files and that the
+#                              tag still points at the commit that was built, and only then make it
 #                              public (scripts/release-publish.py).
 # The provenance file is signed without any stored key: the attest job's short-lived OIDC token gets a signing
 # certificate that names this workflow, so there is no secret to keep or rotate.
@@ -45,7 +46,8 @@
 # is never touched and no file is ever replaced: the job stops and says what to delete by hand.
 # The release job uses GITHUB_TOKEN. GitHub refuses a token without workflow permission to create or change a release
 # whose target commit modifies .github/workflows/ compared with the default branch, so tag only when no pull request
-# that touches the workflows is waiting on main. If the job fails, nothing is public (see the README).
+# that touches the workflows is waiting on main. If the job fails, read its error lines: they say whether the release may
+# be public (README, "If a release goes wrong"). A job that stopped without a message counts as "may be public".
 name: publish-core
 on:
   push:
@@ -168,7 +170,8 @@ jobs:
     needs: [build, attest]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    # long, because the script waits several minutes for GitHub, and a job that is cut off can say nothing
+    timeout-minutes: 25
     permissions:
       contents: write # to create and publish the release
       attestations: read # to verify them
@@ -197,8 +200,14 @@ jobs:
             --workflow "$WORKFLOW_FILE" --source-ref "$SOURCE_REF" --source-digest "$SOURCE_DIGEST" \
             --provenance-dir release-files/provenance
       - name: Create the release as a draft, check it holds exactly the four files, then make it public
-        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", TAG: "${{ github.ref_name }}" }
-        run: python -I scripts/release-publish.py publish --repo "$GH_REPO" --tag "$TAG" --dir release-files
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          GH_REPO: "${{ github.repository }}"
+          TAG: "${{ github.ref_name }}"
+          SOURCE_DIGEST: "${{ github.sha }}"
+        run: |
+          python -I scripts/release-publish.py publish --repo "$GH_REPO" --tag "$TAG" \
+            --source-digest "$SOURCE_DIGEST" --dir release-files
   pypi:
     needs: release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.PYPI_ENABLED == 'true'

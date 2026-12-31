@@ -571,7 +571,7 @@ checks against `main` without a tag. It is a rehearsal, not a guarantee. It cann
 - **The tag event itself.** The dry run never runs the `release` or `pypi` jobs. Whether GitHub starts the workflow for
   the tag, whether the workflow's token may create, check and publish the release, and the attestation fields for a tag
   (the dry run checks the same flags against `refs/heads/main`) are first exercised by the real tag. If the `release` job
-  fails, nothing is public (see "If a release goes wrong").
+  fails, its error lines say what to do (see "If a release goes wrong").
 One more limit, of the check rather than of the dry run: it refuses a changelog date that is *in the future*, but a date
 that is merely old (more than a week) only gives a warning, because the release page will show that date and fixing it is
 up to you.
@@ -600,18 +600,18 @@ order, and the release becomes public only as the very last step of the third:
    `uploaded` (GitHub's states are `uploaded` and `open`; it waits up to about two minutes), checks that the draft
    holds exactly `cloud_crawler_core-<version>-py3-none-any.whl`,
    `cloud_crawler_core-<version>.tar.gz`, `cloud-crawler-core.cdx.json` and
-   `cloud_crawler_core-<version>.intoto.jsonl`, and only then
-   makes it public. A failure before that last step leaves no public release.
+   `cloud_crawler_core-<version>.intoto.jsonl`, and that the tag still points at the commit that was built, and only
+   then makes it public. A failure before that last request leaves no public release. After it, the job reads the
+   release again for up to about two minutes, because GitHub's answer can be lost or a moment old.
 4. `pypi` (tag runs only): nothing is published to PyPI unless the repository
    variable `PYPI_ENABLED` is `true` (it is not set).
 
 The same tag also starts a second workflow, `publish-images.yml`, which publishes the appliance image. It is
 separate from the four jobs above and is switched off until the owner turns it on; see "Releasing the image" below.
 
-Two things about what is checked. First, GitHub may report a sha256 ("digest") for each uploaded file. When it does, the
-job compares it with the attested file; when it reports none, the job prints a notice and does **not** call the file
-checked against GitHub's record: its integrity then rests on the sha256 list (checked in every job) and on the
-attestations. Second, the SBOM file `cloud-crawler-core.cdx.json` is not a subject of any attestation. The attestation
+Two things about what is checked. First, GitHub reports a sha256 ("digest") for each uploaded file, and the job compares
+it with the attested file. When GitHub reports none, the job waits for it (up to about two minutes) and then stops with
+nothing public: GitHub's immutable releases setting is on here, so a file cannot be corrected after publication. Second, the SBOM file `cloud-crawler-core.cdx.json` is not a subject of any attestation. The attestation
 covers the wheel and the sdist, with the SBOM as the attested statement about them (predicate type
 `https://cyclonedx.org/bom`); the file on the release is covered by the sha256 list. To compare the two by hand, run
 `gh attestation verify <wheel> --repo saulpatinojr/HCW-CloudCrawler_App --predicate-type https://cyclonedx.org/bom --format json`
@@ -787,19 +787,46 @@ The tag stays (it cannot be deleted), so version `0.5.0` can only ever mean the 
 the files built by that run. A fix merged to `main` afterwards cannot reach it. So a re-run helps only when the failure
 was temporary (a network error, a GitHub outage); it cannot fix a mistake in the workflow, the scripts or the changelog.
 
-**If the `release` job fails, nothing is public.** The step's error lines (also in the run's summary) say what stopped it.
-A *draft* release may be left behind on the
-[Releases page](https://github.com/saulpatinojr/HCW-CloudCrawler_App/releases) (marked "Draft"; only people who can write
-to the repository see it). To clean up: open the draft, choose "Delete this release" (the tag stays), then "Re-run failed
-jobs" if the cause was temporary. The job refuses to touch a release that already exists and never replaces a file, so a
-leftover draft makes a re-run stop with a message saying so.
+**One rule: a published release is never deleted or changed. Leave it as it is, and ship the next version if it is
+wrong.** GitHub's [immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
+setting is on here (read on 2026-12-31): it locks the files and the tag of a release when it is published, and the tag of
+a deleted one can never be used for a release again.
+
+**If the `release` job fails, read its error lines first** (they are also in the run's summary). They say what stopped
+it and whether the job had already sent the request that makes the release public. A job that timed out or was cancelled
+may leave no message: then the release may be public too. In every case open the
+[Releases page](https://github.com/saulpatinojr/HCW-CloudCrawler_App/releases) and look at the entry for the tag:
+
+- **Marked "Draft"** (only people who can write to the repository see it): it is not public. Open it, choose "Delete this
+  release" (the tag stays), then "Re-run failed jobs" if the cause was temporary. The job never touches a release that
+  exists and never replaces a file, so a leftover draft makes a re-run stop with a message saying so.
+- **Not marked "Draft"**: it is published, by the job or by a person. Leave it, and check it with the commands under
+  "Checking a public release by hand" below.
+- **No entry**: nothing was created. "Re-run failed jobs" if the cause was temporary.
 
 | What happened | What the public sees | What to do |
 | --- | --- | --- |
 | `build` or `attest` failed | No release at all | If the cause was temporary, "Re-run failed jobs". Otherwise see "Publishing by hand" below if the artifact and the attestations exist, or fix `main` and ship the next version (all six version places and a changelog section). |
-| `release` failed before its last step | No release. A draft may be listed, visible only to writers | Delete the draft (above). Then "Re-run failed jobs" if temporary; if GitHub refused with 403 or 404, see "Publishing by hand"; otherwise ship the next version. |
+| `release` failed, and the entry is marked "Draft" or there is none | No release | Delete the draft if there is one (above). Then "Re-run failed jobs" if temporary; if GitHub refused with 403 or 404, see "Publishing by hand"; otherwise ship the next version. |
+| `release` failed, timed out or was cancelled, and the entry is not marked "Draft" | A public release | Leave it as it is and check it by hand (below). If the check passes, the release is complete. If not, ship the next version. |
 | `release` succeeded, `pypi` failed (only if `PYPI_ENABLED` is `true`) | The release is complete and public | Fix the PyPI side and "Re-run failed jobs" (only `pypi` runs). |
-| A release went public with a wrong file | A wrong release | The AddOn may already have pinned the wheel's sha256, so never replace files under the same version. Delete the release and its assets, fix `main`, and ship the next version. |
+| A release went public with a wrong file | A wrong release | The AddOn may already have pinned the wheel's sha256, and the release is locked. Leave it as it is, fix `main`, and ship the next version. |
+
+**Checking a public release by hand.** Use this when a release is public but the `release` job did not finish, so nobody
+saw it say that the four files are right. It only reads. The same four lines work in PowerShell and in bash, from a clone
+of this repository on `main`; put the version in place of `0.5.0`:
+
+```bash
+git fetch --tags origin
+gh release download v0.5.0 --repo saulpatinojr/HCW-CloudCrawler_App -D check/dist -p "*.whl" -p "*.tar.gz"
+gh release download v0.5.0 --repo saulpatinojr/HCW-CloudCrawler_App -D check/provenance -p "*.intoto.jsonl"
+python scripts/release-publish.py verify-attestations --dir check/dist --repo saulpatinojr/HCW-CloudCrawler_App --workflow .github/workflows/publish-core.yml --source-ref refs/tags/v0.5.0 --source-digest "$(git rev-parse 'v0.5.0^{commit}')" --provenance-dir check/provenance
+```
+
+It worked when the last command prints six lines that start with `verified` and no line that starts with `error`. It needs
+Python 3.15. The release page must also list the fourth file, `cloud-crawler-core.cdx.json`. Delete the folder `check`
+afterwards. If `PYPI_ENABLED` is `true`, the `pypi` job did not run either: "Re-run failed jobs" does not help,
+because it starts with the `release` job, which stops at a release that exists; the next version reaches PyPI.
 
 **Publishing by hand, when the tag is burned but the built and attested files are fine.** Use this instead of shipping
 the next version when `build` and `attest` were green on the tag run, the `release` job could not publish, and no release for the tag was ever
@@ -813,7 +840,7 @@ gh run download RUN --repo saulpatinojr/HCW-CloudCrawler_App -n cloud-crawler-co
 gh run download RUN --repo saulpatinojr/HCW-CloudCrawler_App -n cloud-crawler-core-provenance -D release-files/provenance
 (cd release-files && sha256sum --check --strict SHA256SUMS)
 python scripts/release-publish.py verify-attestations --dir release-files/dist --repo saulpatinojr/HCW-CloudCrawler_App --workflow .github/workflows/publish-core.yml --source-ref refs/tags/v0.5.0 --source-digest "$(git rev-parse 'v0.5.0^{commit}')" --provenance-dir release-files/provenance
-python scripts/release-publish.py publish --repo saulpatinojr/HCW-CloudCrawler_App --tag v0.5.0 --dir release-files
+python scripts/release-publish.py publish --repo saulpatinojr/HCW-CloudCrawler_App --tag v0.5.0 --source-digest "$(git rev-parse 'v0.5.0^{commit}')" --dir release-files
 ```
 
 The second download is the provenance file, which exists only for a tag run made after `v0.1.1` (the script refuses to
@@ -828,12 +855,8 @@ case that would justify it is a tag that points at the wrong commit, with no rel
 it (then the tag could be deleted and created again on the right commit, and the rule restored at once). If any release for
 the tag was ever public, ship the next version instead.
 
-Immutable releases are currently off for this repository (checked on 2026-10-25 with
-`gh api repos/saulpatinojr/HCW-CloudCrawler_App/immutable-releases`, which answered `enabled: false`). If you turn them on
-([GitHub documentation](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)),
-a published release can no longer be edited or have files added, and its tag is locked. The draft-then-publish order here
-is the order GitHub recommends for that, so the pipeline keeps working; the only change is that a wrong public release then
-can never be repaired in place, only superseded by the next version.
+To see whether immutable releases are on, run `gh api repos/saulpatinojr/HCW-CloudCrawler_App/immutable-releases`; it
+answered `"enabled":true` on 2026-12-31. The draft-then-publish order here is the order GitHub recommends for that setting.
 
 ## Releasing the image
 
