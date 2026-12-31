@@ -11,6 +11,18 @@ once, merge one before rebasing the next.
 
 ## [Unreleased]
 
+### Added
+
+- **A change that would break the lab edition now fails here, before the release.** The lab edition
+  (`HCW-CloudCrawler_AddOn`) installs the engine from a public release, and a release cannot be taken back. Until now
+  nothing here compared all the names it relies on with the last agreed version, so a renamed function or a removed field
+  could go out and be noticed only by the lab edition's own tests. A new test,
+  `packages/cloud-crawler-core/tests/test_public_surface.py`, compares what the lab edition uses (functions, their
+  parameters, the fields of its data models, a few fixed values and the detector ids) with a committed copy
+  (`snapshots/public-surface.json`). When they differ it names each difference and says what to do: change the engine
+  back, or, if the change is meant, run `uv run python packages/cloud-crawler-core/tests/test_public_surface.py`,
+  review the diff and commit it. The engine itself does not change.
+
 ### Changed
 
 - **Workflow runs no longer get in each other's way, and no job can hang for hours.** `ci.yml`, `security.yml` and

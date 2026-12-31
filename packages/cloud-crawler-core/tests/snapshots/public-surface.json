@@ -1,0 +1,330 @@
+{
+  "cloud_crawler_core.__version__": "a str",
+  "cloud_crawler_core.detectors.Detector.validate_claim": "(self, claim: Claim) -> None",
+  "cloud_crawler_core.detectors.EvidenceDetector.validate_claim": "(self, claim: Claim) -> None",
+  "cloud_crawler_core.detectors.get_detector": "(detector_id: str) -> Detector | EvidenceDetector",
+  "cloud_crawler_core.drift.evaluate_decision": "(decision: DecisionRecord, evidence: list[Evidence], *, now: datetime | None = None) -> DriftResult",
+  "cloud_crawler_core.ids.new_id": "(kind: str) -> str",
+  "cloud_crawler_core.ingest.NORMALISED_KINDS": [
+    "arg-export",
+    "azure-mcp-result",
+    "tf-plan",
+    "tf-state"
+  ],
+  "cloud_crawler_core.ingest.TERRAFORM_KINDS": [
+    "tf-plan",
+    "tf-state"
+  ],
+  "cloud_crawler_core.ingest.ingest": "(*, kind: EvidenceKind, evidence_class: EvidenceClass, payload: Any, subject: Subject, provenance: SourceProvenance, authenticated: bool, now: datetime | None = None, collection_run_id: str | None = None, max_rows: int = 5000, ttl_override: timedelta | None = None) -> Evidence",
+  "cloud_crawler_core.models.Alternative": {
+    "alternativeId": "str",
+    "cons": "list[str], optional",
+    "costEstimates": "list[CostEstimate], optional",
+    "description": "str, optional",
+    "pros": "list[str], optional",
+    "rejectionReason": "str | None, optional",
+    "selected": "bool, optional",
+    "title": "str"
+  },
+  "cloud_crawler_core.models.Claim": {
+    "claimId": "str",
+    "decisionId": "str",
+    "detectorId": "str",
+    "expectation": "Expectation",
+    "parameters": "dict[str, Any], optional",
+    "required": "bool, optional",
+    "selector": "Selector, optional",
+    "severity": "Severity, optional",
+    "statement": "str"
+  },
+  "cloud_crawler_core.models.Contradiction": {
+    "claimId": "str",
+    "contradictionId": "str",
+    "decisionId": "str",
+    "evidenceIds": "list[str], optional",
+    "expected": "dict[str, Any], optional",
+    "firstSeenAt": "datetime",
+    "lastSeenAt": "datetime",
+    "observed": "dict[str, Any], optional",
+    "resolution": "ContradictionResolution | None, optional",
+    "resolvedAt": "datetime | None, optional",
+    "resourceId": "str | None, optional"
+  },
+  "cloud_crawler_core.models.ContradictionResolution": [
+    "fixed",
+    "decision-changed",
+    "accepted-risk",
+    "false-positive"
+  ],
+  "cloud_crawler_core.models.Correlation": {
+    "type": "str",
+    "value": "str"
+  },
+  "cloud_crawler_core.models.CostBasis": [
+    "estimated-retail",
+    "estimated-effective",
+    "actual",
+    "forecast"
+  ],
+  "cloud_crawler_core.models.CostEstimate": {
+    "basis": "CostBasis",
+    "currency": "str, optional",
+    "evidenceIds": "list[str], optional",
+    "monthlyAmount": "float",
+    "note": "str | None, optional"
+  },
+  "cloud_crawler_core.models.DecisionRecord": {
+    "acceptedAt": "datetime | None, optional",
+    "acceptedBy": "str | None, optional",
+    "alternatives": "list[Alternative], optional",
+    "assumptions": "list[str], optional",
+    "claims": "list[Claim], optional",
+    "consequences": "list[str], optional",
+    "constraints": "list[str], optional",
+    "context": "str, optional",
+    "createdAt": "datetime",
+    "createdBy": "str | None, optional",
+    "decision": "str, optional",
+    "decisionDrivers": "list[str], optional",
+    "decisionId": "str",
+    "evidenceRequirements": "list[EvidenceRequirement], optional",
+    "openQuestions": "list[str], optional",
+    "provenance": "SourceProvenance",
+    "relatedDecisions": "list[str], optional",
+    "risks": "list[str], optional",
+    "scope": "DecisionScope, optional",
+    "status": "DecisionStatus, optional",
+    "supersededBy": "str | None, optional",
+    "supersedes": "list[str], optional",
+    "title": "str",
+    "version": "int, optional"
+  },
+  "cloud_crawler_core.models.DecisionScope": {
+    "resourceGroupNames": "list[str], optional",
+    "subscriptionIds": "list[str], optional",
+    "tagSelectors": "dict[str, str], optional",
+    "tenantId": "str | None, optional"
+  },
+  "cloud_crawler_core.models.DecisionStatus": [
+    "draft",
+    "proposed",
+    "accepted",
+    "superseded",
+    "deprecated",
+    "rejected"
+  ],
+  "cloud_crawler_core.models.DriftFinding": {
+    "claimId": "str",
+    "confidence": "float, optional",
+    "decisionId": "str",
+    "detectorId": "str",
+    "detectorVersion": "str",
+    "evaluatedAt": "datetime",
+    "evidenceIds": "list[str], optional",
+    "expected": "dict[str, Any], optional",
+    "findingId": "str",
+    "observed": "dict[str, Any], optional",
+    "resourceId": "str | None, optional",
+    "unknownReason": "str | None, optional",
+    "verdict": "Verdict"
+  },
+  "cloud_crawler_core.models.DriftResult": {
+    "contradictions": "list[Contradiction], optional",
+    "decisionId": "str",
+    "evaluatedAt": "datetime",
+    "findings": "list[DriftFinding], optional",
+    "proposals": "list[ReviewProposal], optional",
+    "summary": "DriftSummary, optional"
+  },
+  "cloud_crawler_core.models.DriftSummary": {
+    "contradicted": "int, optional",
+    "coverage": "float | None, optional",
+    "notApplicable": "int, optional",
+    "score": "float | None, optional",
+    "supported": "int, optional",
+    "unknown": "int, optional"
+  },
+  "cloud_crawler_core.models.Evidence": {
+    "collectionRunId": "str | None, optional",
+    "confidence": "float",
+    "correlations": "list[Correlation], optional",
+    "evidenceClass": "EvidenceClass (as class)",
+    "evidenceId": "str",
+    "expiresAt": "datetime | None, optional",
+    "kind": "EvidenceKind",
+    "payload": "Any",
+    "payloadHash": "str",
+    "provenance": "SourceProvenance",
+    "redaction": "Redaction, optional",
+    "retrievedAt": "datetime",
+    "schemaVersion": "str, optional",
+    "subject": "Subject"
+  },
+  "cloud_crawler_core.models.EvidenceClass": [
+    "declared",
+    "observed",
+    "imported",
+    "derived",
+    "inferred",
+    "proposed"
+  ],
+  "cloud_crawler_core.models.EvidenceKind": [
+    "azure-mcp-result",
+    "arg-export",
+    "azqr-report",
+    "tf-state",
+    "tf-plan",
+    "aztfexport-mapping",
+    "cost-export",
+    "waf-guide",
+    "cloud-architect-state",
+    "custom"
+  ],
+  "cloud_crawler_core.models.EvidenceRequirement": {
+    "claimId": "str",
+    "maxAgeHours": "int, optional",
+    "requiredClasses": "list[EvidenceClass], optional"
+  },
+  "cloud_crawler_core.models.Expectation": {
+    "operator": "Operator",
+    "property": "str",
+    "value": "Any, optional"
+  },
+  "cloud_crawler_core.models.IdentityMode": [
+    "obo",
+    "managed-identity",
+    "none"
+  ],
+  "cloud_crawler_core.models.Operator": [
+    "eq",
+    "neq",
+    "in",
+    "gte",
+    "lte",
+    "exists",
+    "absent",
+    "subset",
+    "all",
+    "any"
+  ],
+  "cloud_crawler_core.models.ProposalKind": [
+    "retirement",
+    "contradiction",
+    "advisor",
+    "cost",
+    "expiry",
+    "supersession"
+  ],
+  "cloud_crawler_core.models.ProposalStatus": [
+    "open",
+    "approved",
+    "rejected",
+    "expired"
+  ],
+  "cloud_crawler_core.models.RecommendedAction": {
+    "action": "str",
+    "destructive": "bool, optional",
+    "effort": "str | None, optional",
+    "source": "str, optional"
+  },
+  "cloud_crawler_core.models.Redaction": {
+    "removedCount": "int, optional",
+    "rules": "list[str], optional"
+  },
+  "cloud_crawler_core.models.ReviewProposal": {
+    "claimIds": "list[str], optional",
+    "createdAt": "datetime",
+    "decisionId": "str | None, optional",
+    "dueBy": "datetime | None, optional",
+    "evidenceIds": "list[str], optional",
+    "impactedResourceIds": "list[str], optional",
+    "kind": "ProposalKind",
+    "migrationConsiderations": "list[str], optional",
+    "proposalId": "str",
+    "rationale": "str, optional",
+    "recommendedActions": "list[RecommendedAction], optional",
+    "status": "ProposalStatus, optional",
+    "title": "str"
+  },
+  "cloud_crawler_core.models.SEVERITY_WEIGHTS": {
+    "critical": 4,
+    "high": 3,
+    "low": 1,
+    "medium": 2
+  },
+  "cloud_crawler_core.models.ScopeKind": [
+    "tenant",
+    "subscription",
+    "resource-group",
+    "resource",
+    "decision"
+  ],
+  "cloud_crawler_core.models.Selector": {
+    "nameGlobs": "list[str], optional",
+    "resourceTypes": "list[str], optional",
+    "subscriptionIds": "list[str], optional",
+    "tagSelectors": "dict[str, str], optional"
+  },
+  "cloud_crawler_core.models.Severity": [
+    "critical",
+    "high",
+    "medium",
+    "low"
+  ],
+  "cloud_crawler_core.models.SourceProvenance": {
+    "actorId": "str | None, optional",
+    "artifactHash": "str | None, optional",
+    "artifactName": "str | None, optional",
+    "identityMode": "IdentityMode, optional",
+    "parametersRedacted": "dict[str, str], optional",
+    "protocolVersion": "str | None, optional",
+    "serverName": "str | None, optional",
+    "serverVersion": "str | None, optional",
+    "sourceType": "SourceType",
+    "tool": "str | None, optional",
+    "workflowRunId": "str | None, optional"
+  },
+  "cloud_crawler_core.models.SourceType": [
+    "azure-mcp",
+    "upload",
+    "pipeline",
+    "collector",
+    "llm",
+    "human"
+  ],
+  "cloud_crawler_core.models.Subject": {
+    "resourceIds": "list[str], optional",
+    "scope": "ScopeKind",
+    "subscriptionId": "str | None, optional"
+  },
+  "cloud_crawler_core.models.Verdict": [
+    "supported",
+    "contradicted",
+    "unknown",
+    "not-applicable"
+  ],
+  "cloud_crawler_core.normalize.IngestionError": "exception IngestionError(ValueError)(code: str, message: str) -> None",
+  "cloud_crawler_core.redaction.ALLOWED_WORDS": "a frozenset",
+  "cloud_crawler_core.redaction.VisitorDataError": "exception VisitorDataError(ValueError)",
+  "cloud_crawler_core.redaction.assert_no_visitor_data": "(event: dict[str, Any]) -> None",
+  "cloud_crawler_core.redaction.scrub": "(text: str) -> str",
+  "cloud_crawler_core.report.NOT_AN_AUDIT": "a str",
+  "cloud_crawler_core.report.bundle": "(decision: DecisionRecord, result: DriftResult) -> dict[str, str]",
+  "detector ids": [
+    "advisor-findings",
+    "customer-managed-key",
+    "https-only",
+    "managed-identity",
+    "name-pattern",
+    "policy-assignment-present",
+    "private-endpoint-present",
+    "public-access-disabled",
+    "region-allowed",
+    "retirement-exposure",
+    "sku-allowed",
+    "tag-required",
+    "tls-minimum",
+    "type-allowed",
+    "zone-redundancy"
+  ]
+}
