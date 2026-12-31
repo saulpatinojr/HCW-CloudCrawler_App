@@ -11,8 +11,31 @@ once, merge one before rebasing the next.
 
 ## [Unreleased]
 
+### Added
+
+- **A change that would break the lab edition now fails here, before the release.** The lab edition
+  (`HCW-CloudCrawler_AddOn`) installs the engine from a public release, and a release cannot be taken back. Until now
+  nothing here compared all the names it relies on with the last agreed version, so a renamed function or a removed field
+  could go out and be noticed only by the lab edition's own tests. A new test,
+  `packages/cloud-crawler-core/tests/test_public_surface.py`, compares what the lab edition uses (functions, their
+  parameters, the fields of its data models, a few fixed values and the detector ids) with a committed copy
+  (`snapshots/public-surface.json`). When they differ it names each difference and says what to do: change the engine
+  back, or, if the change is meant, run `uv run python packages/cloud-crawler-core/tests/test_public_surface.py`,
+  review the diff and commit it. The engine itself does not change.
+
 ### Changed
 
+- **Workflow runs no longer get in each other's way, and no job can hang for hours.** `ci.yml`, `security.yml` and
+  `dependency-review.yml` now have a `concurrency` block (the setting that says which runs may not run at the same
+  time), so every workflow has one. A newer push to a pull request cancels the older run for that pull request. A run
+  on `main` is in a group named after its commit, so the next merge can never cancel it or take its place. A scheduled
+  run waits its turn. The six jobs that had no `timeout-minutes` (`lint`, `test`, `contract` and `image` in `ci.yml`,
+  `secret-scan` and `pip-audit` in `security.yml`) now have one; without it a job that hangs runs for GitHub's default
+  of six hours. They get 5 or 10 minutes, about three times their longest successful run in the last 30 runs or more.
+  `codeql.yml` and `image-scan.yml` had an older block in which a newer run cancelled any run on the same branch, so a
+  merge cancelled the CodeQL analysis of the merge before it; they now follow the same rule.
+  The release workflows already had both and are unchanged. No job is renamed, so the required checks are the same.
+  `tests/unit/test_workflows.py` holds the blocks and the limits. `VALIDATION.md` has what was run.
 - **The logo file no longer carries an embedded file-credential record.**
   `src/cloud_crawler_appliance/web/files/logo.svg` held a C2PA record that the tool that saved it had added. Only that
   metadata is gone: the drawing is the same, and the file goes from 8.3 KB to 0.6 KB. No behavior changes.
