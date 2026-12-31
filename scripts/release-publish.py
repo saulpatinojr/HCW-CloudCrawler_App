@@ -18,11 +18,11 @@ Stdlib only; it calls the GitHub CLI (`gh`), authenticated by `GH_TOKEN` in the 
   state and sha256) and that the tag still points at the commit that was built (`--source-digest`), and only then make
   it public and read it back until it is shown as public (bounded). A release that
   already exists for the tag (draft or public) is never touched, and no file is ever replaced: the job stops and
-  says what to delete by hand. Until the last step succeeds no release is visible to anyone but the repository's
-  writers, so a failure never leaves a public empty release next to the permanent tag. Once the publish request was
-  sent the release may be public whatever the answer was, so the script then never says that nothing is, and never
-  advises deleting a published release (with GitHub's immutable releases setting on, its tag name could not be used
-  again).
+  says what to delete by hand. The script makes nothing public before its last step, so it never leaves a public empty
+  release next to the permanent tag. But a person can publish the draft by hand while it waits, and once the publish
+  request was sent the release may be public whatever the answer was. So after the draft was asked for, no message says
+  that nothing is public, and none advises deleting a published release (GitHub's immutable releases setting is on, so
+  its tag could never be used for a release again).
 
 Exit 0 on success, 1 with one line per problem (GitHub `::error::` annotations under Actions).
 """
@@ -110,10 +110,13 @@ def after_the_request(repo: str, text: str) -> list[str]:
 
 
 def failure_help(repo: str, text: str) -> list[str]:
-    """What to say after a failure before the publish request: nothing is public, how to clean up, a possible cause."""
+    """What to say after a failure before our publish request. Never that nothing is public: a person can publish the
+    draft by hand while this waits, and a published release must not be deleted."""
     return [
-        f"nothing was made public. A draft may be left behind: delete it on https://github.com/{repo}/releases "
-        "(the tag stays) before re-running",
+        "this job sent no publish request, but if someone pressed Publish on the draft meanwhile, the release may be "
+        f"public. Look at https://github.com/{repo}/releases now. No entry for the tag: nothing to delete. Marked "
+        "Draft: delete that entry (the tag stays) before re-running. Not marked Draft: it is published; leave it as it "
+        "is and never delete it",
         *possible_cause(text),
     ]
 
@@ -452,11 +455,11 @@ def publish(repo: str, tag: str, commit: str, directory: Path) -> list[str]:
             draft = found[0]
             break
         if reason is None and len(found) > 1:
-            return [f"{len(found)} releases now exist for {tag}; leaving them as they are, nothing was made public"]
+            return [f"{len(found)} releases now exist for {tag}; they are left as they are", *failure_help(repo, "")]
         if attempt + 1 < LOOKUP_TRIES:
             sleep(LOOKUP_PAUSE_SECONDS)
     if draft is None or not isinstance(draft.get("id"), int):
-        return [f"the draft release for {tag} could not be found after it was created; nothing was made public"]
+        return [f"the draft release for {tag} could not be found after it was created", *failure_help(repo, "")]
 
     release_id = draft["id"]
     problems = settle(repo, tag, release_id, expected, draft=True) or tag_problems(repo, tag, commit)

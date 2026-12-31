@@ -46,7 +46,8 @@
 # is never touched and no file is ever replaced: the job stops and says what to delete by hand.
 # The release job uses GITHUB_TOKEN. GitHub refuses a token without workflow permission to create or change a release
 # whose target commit modifies .github/workflows/ compared with the default branch, so tag only when no pull request
-# that touches the workflows is waiting on main. If the job fails, nothing is public (see the README).
+# that touches the workflows is waiting on main. If the job fails, read its error lines: they say whether the release may
+# be public (README, "If a release goes wrong"). A job that stopped without a message counts as "may be public".
 name: publish-core
 on:
   push:
@@ -169,7 +170,8 @@ jobs:
     needs: [build, attest]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    # long, because the script waits several minutes for GitHub, and a job that is cut off can say nothing
+    timeout-minutes: 25
     permissions:
       contents: write # to create and publish the release
       attestations: read # to verify them

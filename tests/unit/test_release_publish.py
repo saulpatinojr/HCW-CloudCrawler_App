@@ -473,7 +473,7 @@ def test_a_draft_that_cannot_be_created_leaves_nothing_public(files, monkeypatch
     fake = use(monkeypatch, FakeGitHub(files, create_fails=True))
     found = rp.publish(REPO, TAG, SHA, files)
     assert "could not create the draft release" in found[0] and "tag does not exist" in found[0]
-    assert "nothing was made public" in found[1] and "A draft may be left behind" in found[1]
+    assert no_request_was_sent(found) and "No entry for the tag: nothing to delete" in found[1]
     assert "PATCH" not in verbs(fake)
 
 
@@ -482,7 +482,7 @@ def test_a_draft_missing_one_of_the_four_files_is_never_published(files, monkeyp
     fake = use(monkeypatch, FakeGitHub(files, drop=missing))
     found = rp.publish(REPO, TAG, SHA, files)
     assert any(f"asset {missing} is not on the release" in p for p in found)
-    assert any("nothing was made public" in p and f"https://github.com/{REPO}/releases" in p for p in found)
+    assert no_request_was_sent(found)
     assert "PATCH" not in verbs(fake) and fake.releases[0]["draft"] is True
     assert verbs(fake).count("get") == rp.SETTLE_TRIES, "bounded: it waited, then gave up"
     assert f"after {rp.SETTLE_TRIES} reads of the draft" in found[0]
@@ -557,7 +557,7 @@ def test_a_github_that_reports_no_digest_stops_the_release_unpublished_after_the
     found = rp.publish(REPO, TAG, SHA, files)
     for name in (WHEEL, SDIST, SBOM, PROV):
         assert any(f"GitHub reports no sha256 for asset {name}" in p for p in found)
-    assert any("nothing was made public" in p for p in found)
+    assert no_request_was_sent(found)
     assert "PATCH" not in verbs(fake) and verbs(fake).count("get") == rp.SETTLE_TRIES
 
 
@@ -573,7 +573,7 @@ def test_a_github_that_reports_no_digest_stops_the_release_unpublished_after_the
 def test_a_release_for_another_tag_or_a_tag_that_moved_is_never_published(files, monkeypatch, options, words):
     fake = use(monkeypatch, FakeGitHub(files, **options))
     found = rp.publish(REPO, TAG, SHA, files)
-    assert words in found[0] and any("nothing was made public" in p for p in found)
+    assert words in found[0] and no_request_was_sent(found)
     assert "PATCH" not in verbs(fake) and verbs(fake).count("get") == 1, "not waited for: time does not fix it"
 
 
@@ -591,7 +591,8 @@ def test_a_draft_that_is_slow_to_appear_in_the_listing_is_waited_for(files, monk
 def test_a_draft_that_never_appears_publishes_nothing(files, monkeypatch):
     fake = use(monkeypatch, FakeGitHub(files, invisible_lists=99))
     found = rp.publish(REPO, TAG, SHA, files)
-    assert found == [f"the draft release for {TAG} could not be found after it was created; nothing was made public"]
+    assert found[0] == f"the draft release for {TAG} could not be found after it was created"
+    assert no_request_was_sent(found)
     assert "PATCH" not in verbs(fake)
 
 
@@ -607,6 +608,48 @@ def test_two_releases_for_the_tag_after_creating_one_publish_nothing(files, monk
     fake.create = create_twice
     found = rp.publish(REPO, TAG, SHA, files)
     assert found and "2 releases now exist" in found[0] and "PATCH" not in verbs(fake)
+    assert no_request_was_sent(found)
+
+
+@pytest.mark.parametrize("path", ["read", "read and moved tag", "two releases", "never listed", "create failed"])
+def test_a_draft_that_someone_published_by_hand_is_never_called_unpublished(files, monkeypatch, path):
+    """A person can press Publish while the script waits. Whatever stops it then, it must not say that nothing is
+    public or tell to delete the release: the tag of a deleted published release is lost for good."""
+    options = {"never listed": {"invisible_lists": 99}, "create failed": {"create_fails": True, "partial_draft": True}}
+    fake = use(monkeypatch, FakeGitHub(files, **options.get(path, {})))
+    original = fake.create
+
+    def create_and_publish_by_hand(args):
+        result = original(args)
+        if path == "read and moved tag":  # published after the last read of the draft, just before the tag is read
+            fake.points_at = "e" * 40
+        else:
+            fake.releases[0]["draft"] = False
+        if path == "two releases":
+            fake.releases.append({"id": 78, "tag_name": TAG, "draft": True, "assets": []})
+        return result
+
+    fake.create = create_and_publish_by_hand
+    found = rp.publish(REPO, TAG, SHA, files)
+    assert no_request_was_sent(found) and "PATCH" not in verbs(fake)
+    assert ("the release is public, expected it to be a draft" in found) is (path == "read")
+
+
+def no_request_was_sent(found: list[str]) -> bool:
+    """Before our own publish request: say so, and still tell to delete only an entry that is marked Draft."""
+    said = " ".join(found)
+    return "this job sent no publish request" in said and "the publish request was sent" not in said and careful(said)
+
+
+def careful(said: str) -> bool:
+    """No message says that nothing is public, and only an entry marked Draft may be deleted."""
+    return (
+        "nothing was made public" not in said
+        and "unpublished" not in said
+        and f"https://github.com/{REPO}/releases now." in said
+        and "Marked Draft: delete that entry (the tag stays)" in said
+        and "Not marked Draft: it is published; leave it as it is and never delete it" in said
+    )
 
 
 def said_with_care(found: list[str]) -> bool:
@@ -614,10 +657,8 @@ def said_with_care(found: list[str]) -> bool:
     said = " ".join(found)
     return (
         found[0] == f"could not show that release {TAG} is public"
-        and "nothing was made public" not in said
-        and f"the release may be public. Look at https://github.com/{REPO}/releases now" in said
-        and "Marked Draft: delete that entry (the tag stays)" in said
-        and "Not marked Draft: it is published; leave it as it is and never delete it" in said
+        and careful(said)
+        and "the publish request was sent, so the release may be public" in said
     )
 
 
@@ -661,7 +702,7 @@ def test_a_release_that_cannot_be_shown_to_be_public_is_never_called_unpublished
 
 def test_a_create_that_fails_part_way_leaves_a_draft_that_is_never_published_or_changed(files, monkeypatch):
     fake = use(monkeypatch, FakeGitHub(files, create_fails=True, partial_draft=True))
-    assert any("nothing was made public. A draft may be left behind" in p for p in rp.publish(REPO, TAG, SHA, files))
+    assert no_request_was_sent(rp.publish(REPO, TAG, SHA, files))
     assert verbs(fake) == ["list", "create"] and fake.releases[0]["draft"] is True
     again = use(monkeypatch, FakeGitHub(files, releases=fake.releases))
     assert "already has a draft" in rp.publish(REPO, TAG, SHA, files)[0] and verbs(again) == ["list"]
@@ -686,7 +727,7 @@ def test_a_draft_that_cannot_be_created_because_of_workflow_permission_says_why(
     use(monkeypatch, Refused(files))
     found = rp.publish(REPO, TAG, SHA, files)
     assert "could not create the draft release" in found[0] and rp.WORKFLOWS_NOTE in found
-    assert any("nothing was made public" in p for p in found)
+    assert no_request_was_sent(found)
 
 
 def test_a_failed_step_is_also_written_to_the_job_summary(tmp_path, monkeypatch, capsys):
