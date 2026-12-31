@@ -43,6 +43,19 @@ once, merge one before rebasing the next.
   Crawler's own green, with the Raincloud logo and the Figtree lettering, and it follows the reader's light or dark
   setting. The banner's description and the badge colors follow. No behavior changes.
 
+### Removed
+
+- **The rehearsal of the self-merging pull request is removed, with the action it rehearsed.**
+  `.github/workflows/rehearse-self-merging-pr.yml` was a hand-started test of `.github/actions/self-merging-pr`, a
+  composite action (a set of steps kept in the repository for workflows to share) that opens a pull request with a
+  GitHub App token and lets it merge itself. No workflow in this repository ever used the action, and the rehearsal last
+  ran on 2026-10-25, so both are deleted, along with the file the rehearsal wrote (`.github/rehearsal.txt`) and
+  `.github/zizmor.yml`, whose one entry was an exception for the rehearsal. The `lint` job's zizmor step now reads
+  `.github/workflows` alone, Dependabot's `github-actions` updates read the repository root alone, and the workflow list
+  in `tests/unit/test_workflows.py` follows. The earlier entries about the action stay as history. The copy in the
+  Migrate Orchestrator App stays, because its weekly `rules-refresh.yml` uses it. To bring it back, copy the action and
+  the rehearsal from that repository.
+
 ## [0.5.0] - 2026-12-28
 
 Release 0.5.0 of the App edition and of the engine `cloud-crawler-core`. The web page gets the look that the Hybrid Cloud

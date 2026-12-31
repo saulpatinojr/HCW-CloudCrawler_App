@@ -282,8 +282,8 @@ RUNNER_DEFAULT_ALLOWED: dict[str, str] = {}
 # 2026-11-14: every other script a workflow step here calls starts no runtime the command check cannot see. The Python
 # scripts (check-release-version.py, verify-core-wheel.py, release-publish.py, check_uv_pins.py) are run
 # with `python` or `uv run python`, which the check reads, and start only git or gh (check_uv_pins.py starts nothing);
-# scripts/check-versions.sh runs sed and awk only; scripts/scan-image.sh runs Trivy in a container; the composite action
-# .github/actions/self-merging-pr runs gh only; and the `test` job's pytest leaves out the `azmcp` tests
+# scripts/check-versions.sh runs sed and awk only; scripts/scan-image.sh runs Trivy in a container; and the `test`
+# job's pytest leaves out the `azmcp` tests
 # (pyproject.toml's `-m 'not azmcp'`), the only ones that start npx.
 INDIRECT_RUNTIME: dict[str, str] = {
     "ci.yml > contract > Azure MCP Server 3.0.0 tools/list matches the committed snapshot (ADR 0001) > node": (
