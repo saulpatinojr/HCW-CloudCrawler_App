@@ -16,7 +16,8 @@
 #                              as a second workflow artifact, because this job cannot write to the repository.
 #   release  (contents: write; a tag only)  verify the attestations and the provenance file again against the
 #                              downloaded files, create the GitHub Release as a DRAFT with the wheel, sdist, SBOM and
-#                              provenance file, check that it holds exactly those four files, and only then make it
+#                              provenance file, check that it holds exactly those four files and that the
+#                              tag still points at the commit that was built, and only then make it
 #                              public (scripts/release-publish.py).
 # The provenance file is signed without any stored key: the attest job's short-lived OIDC token gets a signing
 # certificate that names this workflow, so there is no secret to keep or rotate.
@@ -197,8 +198,14 @@ jobs:
             --workflow "$WORKFLOW_FILE" --source-ref "$SOURCE_REF" --source-digest "$SOURCE_DIGEST" \
             --provenance-dir release-files/provenance
       - name: Create the release as a draft, check it holds exactly the four files, then make it public
-        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", TAG: "${{ github.ref_name }}" }
-        run: python -I scripts/release-publish.py publish --repo "$GH_REPO" --tag "$TAG" --dir release-files
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          GH_REPO: "${{ github.repository }}"
+          TAG: "${{ github.ref_name }}"
+          SOURCE_DIGEST: "${{ github.sha }}"
+        run: |
+          python -I scripts/release-publish.py publish --repo "$GH_REPO" --tag "$TAG" \
+            --source-digest "$SOURCE_DIGEST" --dir release-files
   pypi:
     needs: release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.PYPI_ENABLED == 'true'

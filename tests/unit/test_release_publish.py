@@ -20,6 +20,7 @@ SCRIPT = ROOT / "scripts" / "release-publish.py"
 REPO = "owner/repo"
 TAG = "v0.1.0"
 SHA = "0123456789abcdef0123456789abcdef01234567"
+TAG_OBJECT = "f" * 40
 WORKFLOW = ".github/workflows/publish-core.yml"
 REF = f"refs/tags/{TAG}"
 WHEEL = "cloud_crawler_core-0.1.0-py3-none-any.whl"
@@ -85,6 +86,13 @@ class FakeGitHub:
         self.listing_stale = options.pop("listing_stale", False)  # the listing shows drafts without their files
         self.open_reads = options.pop("open_reads", 0)  # reads by id that show every file in state `open`
         self.reread_fails = options.pop("reread_fails", 0)  # reads of the draft by id that fail
+        self.answer_lost = options.pop("answer_lost", False)  # GitHub publishes, but the answer is an error
+        self.stale_reads = options.pop("stale_reads", 0)  # reads after the publish request that still show the draft
+        self.final_read_fails = options.pop("final_read_fails", False)
+        self.shown_tag = options.pop("shown_tag", None)  # the tag name a read by id shows
+        self.annotated = options.pop("annotated", True)  # the tag is an object of its own that names the commit
+        self.points_at = options.pop("points_at", SHA)  # None: the tag cannot be read
+        self.partial_draft = options.pop("partial_draft", False)  # the failed create leaves a draft with one file
         self.patch_error = options.pop("patch_error", None)  # for example "HTTP 404: Not Found"
         self.verify_results = options.pop("verify_results", [0])  # return codes of the attestation checks, in turn
         self.bundle_result = options.pop("bundle_result", 0)  # return code of a check against the provenance file
@@ -109,6 +117,13 @@ class FakeGitHub:
             return self.create(args)
         if args[:3] == ("api", "--method", "PATCH"):
             return self.patch(args)
+        if args[0] == "api" and "/git/" in args[1]:
+            if self.points_at is None:
+                return _Done(1, "{}", "gh: Not Found (HTTP 404)")
+            direct = args[1] == f"repos/{REPO}/git/tags/{TAG_OBJECT}" or not self.annotated
+            assert direct or args[1] == f"repos/{REPO}/git/ref/tags/{TAG}"
+            target = {"type": "commit", "sha": self.points_at} if direct else {"type": "tag", "sha": TAG_OBJECT}
+            return _Done(0, json.dumps({"object": target}), "")
         if args[0] == "api" and "/releases/" in args[1]:
             release = next(r for r in self.releases if r["id"] == int(args[1].rsplit("/", 1)[1]))
             if release["draft"] and self.reread_fails > 0:
@@ -117,11 +132,19 @@ class FakeGitHub:
             if release["draft"] and self.open_reads > 0:
                 self.open_reads -= 1
                 release = dict(release, assets=[dict(a, state="open") for a in release["assets"]])
-            return _Done(0, json.dumps(release), "")
+            if not release["draft"] and self.final_read_fails:
+                return _Done(1, "", "HTTP 502")
+            if not release["draft"] and self.stale_reads > 0:
+                self.stale_reads -= 1
+                release = dict(release, draft=True)
+            return _Done(0, json.dumps(dict(release, tag_name=self.shown_tag or release["tag_name"])), "")
         raise AssertionError(f"unexpected gh call: {args}")
 
     def create(self, args: tuple[str, ...]):
         if self.create_fails:
+            if self.partial_draft:
+                one = [{"name": WHEEL, "state": "open"}]
+                self.releases.append({"id": 77, "tag_name": args[2], "draft": True, "assets": one})
             return _Done(1, "", "HTTP 422: tag does not exist")
         paths = [Path(a) for a in args[args.index("--notes-file") + 2 :]]
         assets = []
@@ -143,6 +166,8 @@ class FakeGitHub:
             return _Done(1, "", "HTTP 403")
         if not self.patch_keeps_draft:
             next(r for r in self.releases if r["id"] == int(args[3].rsplit("/", 1)[1]))["draft"] = False
+        if self.answer_lost:
+            return _Done(1, "", "HTTP 502")
         return _Done(0, "{}", "")
 
 
@@ -179,7 +204,7 @@ def verbs(fake: FakeGitHub) -> list[str]:
         elif call[:2] == ("api", "--paginate"):
             names.append("list")
         elif call[0] == "api":
-            names.append("get")
+            names.append("tag" if "/git/" in call[1] else "get")
     return names
 
 
@@ -374,7 +399,7 @@ def test_a_missing_misnamed_extra_or_wrong_provenance_file_fails_the_verificatio
 def test_a_missing_misnamed_extra_or_wrong_provenance_file_publishes_nothing(files, monkeypatch, spoil, words):
     fake = use(monkeypatch, FakeGitHub(files))
     spoil(files)
-    found = rp.publish(REPO, TAG, files)
+    found = rp.publish(REPO, TAG, SHA, files)
     assert found and all("nothing was published" in p for p in found)
     assert any(words in p or PROV in p for p in found)
     assert fake.calls == [], "no listing, no draft: the release needs all four files before anything is created"
@@ -383,7 +408,7 @@ def test_a_missing_misnamed_extra_or_wrong_provenance_file_publishes_nothing(fil
 def test_a_provenance_file_for_another_version_than_the_tag_publishes_nothing(files, monkeypatch):
     fake = use(monkeypatch, FakeGitHub(files))
     (files / "provenance" / PROV).rename(files / "provenance" / "cloud_crawler_core-0.0.9.intoto.jsonl")
-    found = rp.publish(REPO, TAG, files)
+    found = rp.publish(REPO, TAG, SHA, files)
     assert len(found) == 1 and "missing or empty, nothing was published" in found[0] and PROV in found[0]
     assert fake.calls == []
 
@@ -393,11 +418,11 @@ def test_a_provenance_file_for_another_version_than_the_tag_publishes_nothing(fi
 
 def test_the_release_is_created_as_a_draft_checked_and_only_then_made_public(files, monkeypatch, capsys):
     fake = use(monkeypatch, FakeGitHub(files))
-    assert rp.publish(REPO, TAG, files) == []
-    assert verbs(fake) == ["list", "create", "list", "get", "PATCH", "get"], (
-        "check for a release, draft, look, re-read the draft by id, publish, re-read"
+    assert rp.publish(REPO, TAG, SHA, files) == []
+    assert verbs(fake) == ["list", "create", "list", "get", "tag", "tag", "PATCH", "get"], (
+        "check for a release, draft, look, re-read the draft by id, check the tag, publish, re-read"
     )
-    by_id = [c for c in fake.calls if c[0] == "api" and c[1].startswith("repos/")]
+    by_id = [c for c in fake.calls if c[0] == "api" and "/releases/" in c[1]]
     assert [c[1] for c in by_id] == [f"repos/{REPO}/releases/77"] * 2
     create = next(c for c in fake.calls if c[0] == "release")
     assert create[:3] == ("release", "create", TAG)
@@ -412,19 +437,20 @@ def test_the_release_is_created_as_a_draft_checked_and_only_then_made_public(fil
 def test_an_existing_release_is_never_touched(files, monkeypatch):
     for draft, words in ((False, "a public release"), (True, "a draft")):
         fake = use(monkeypatch, FakeGitHub(files, releases=[{"id": 5, "tag_name": TAG, "draft": draft, "assets": []}]))
-        found = rp.publish(REPO, TAG, files)
+        found = rp.publish(REPO, TAG, SHA, files)
         assert len(found) == 1 and f"{TAG} already has {words}" in found[0] and "never replaced" in found[0]
+        assert ("delete" in found[0].lower()) is draft, "only a draft may be deleted, never a published release"
         assert verbs(fake) == ["list"], "no create, no upload, no edit"
     other = [{"id": 5, "tag_name": "v0.0.9", "draft": False, "assets": []}]
     fake = use(monkeypatch, FakeGitHub(files, releases=other))
-    assert rp.publish(REPO, TAG, files) == [] and "create" in verbs(fake)
+    assert rp.publish(REPO, TAG, SHA, files) == [] and "create" in verbs(fake)
 
 
 def test_nothing_is_created_when_a_file_is_missing_or_empty(files, monkeypatch):
     fake = use(monkeypatch, FakeGitHub(files))
     (files / "sbom" / SBOM).write_text("", encoding="utf-8")
     (files / "release-notes.md").unlink()
-    found = rp.publish(REPO, TAG, files)
+    found = rp.publish(REPO, TAG, SHA, files)
     assert (
         len(found) == 1 and "nothing was published" in found[0] and SBOM in found[0] and "release-notes.md" in found[0]
     )
@@ -433,19 +459,19 @@ def test_nothing_is_created_when_a_file_is_missing_or_empty(files, monkeypatch):
 
 def test_a_tag_for_another_version_than_the_files_publishes_nothing(files, monkeypatch):
     fake = use(monkeypatch, FakeGitHub(files))
-    found = rp.publish(REPO, "v0.2.0", files)
+    found = rp.publish(REPO, "v0.2.0", SHA, files)
     assert found and "nothing was published" in found[0] and "0.2.0" in found[0] and fake.calls == []
 
 
 def test_a_listing_that_fails_stops_before_anything_is_created(files, monkeypatch):
     fake = use(monkeypatch, FakeGitHub(files, list_fails=True))
-    assert "could not list the releases" in rp.publish(REPO, TAG, files)[0]
+    assert "could not list the releases" in rp.publish(REPO, TAG, SHA, files)[0]
     assert verbs(fake) == ["list"]
 
 
 def test_a_draft_that_cannot_be_created_leaves_nothing_public(files, monkeypatch):
     fake = use(monkeypatch, FakeGitHub(files, create_fails=True))
-    found = rp.publish(REPO, TAG, files)
+    found = rp.publish(REPO, TAG, SHA, files)
     assert "could not create the draft release" in found[0] and "tag does not exist" in found[0]
     assert "nothing was made public" in found[1] and "A draft may be left behind" in found[1]
     assert "PATCH" not in verbs(fake)
@@ -454,7 +480,7 @@ def test_a_draft_that_cannot_be_created_leaves_nothing_public(files, monkeypatch
 @pytest.mark.parametrize("missing", [WHEEL, SDIST, SBOM, PROV])
 def test_a_draft_missing_one_of_the_four_files_is_never_published(files, monkeypatch, missing):
     fake = use(monkeypatch, FakeGitHub(files, drop=missing))
-    found = rp.publish(REPO, TAG, files)
+    found = rp.publish(REPO, TAG, SHA, files)
     assert any(f"asset {missing} is not on the release" in p for p in found)
     assert any("nothing was made public" in p and f"https://github.com/{REPO}/releases" in p for p in found)
     assert "PATCH" not in verbs(fake) and fake.releases[0]["draft"] is True
@@ -472,21 +498,21 @@ def test_a_draft_with_an_extra_file_is_never_published(files, monkeypatch):
         return result
 
     fake.create = create_with_stray
-    found = rp.publish(REPO, TAG, files)
+    found = rp.publish(REPO, TAG, SHA, files)
     assert any("asset stray.txt is on the release but is not one of the four expected files" in p for p in found)
     assert "PATCH" not in verbs(fake)
 
 
 def test_an_asset_that_stays_open_is_never_published(files, monkeypatch):
     fake = use(monkeypatch, FakeGitHub(files, state="open"))  # GitHub's real states are `uploaded` and `open`
-    found = rp.publish(REPO, TAG, files)
+    found = rp.publish(REPO, TAG, SHA, files)
     assert any("is in state 'open', not 'uploaded'" in p for p in found) and "PATCH" not in verbs(fake)
     assert verbs(fake).count("get") == rp.SETTLE_TRIES
 
 
 def test_a_listed_draft_with_stale_or_missing_files_is_not_trusted_the_draft_is_re_read_by_id(files, monkeypatch):
     fake = use(monkeypatch, FakeGitHub(files, listing_stale=True))
-    assert rp.publish(REPO, TAG, files) == []
+    assert rp.publish(REPO, TAG, SHA, files) == []
     assert verbs(fake).count("get") == 2, "one read of the draft before publishing, one of the release afterwards"
 
 
@@ -494,69 +520,77 @@ def test_files_that_are_still_open_when_the_draft_first_appears_are_waited_for(f
     pauses: list[float] = []
     monkeypatch.setattr(rp, "sleep", pauses.append)
     fake = use(monkeypatch, FakeGitHub(files, listing_stale=True, open_reads=3))
-    assert rp.publish(REPO, TAG, files) == []
+    assert rp.publish(REPO, TAG, SHA, files) == []
     assert verbs(fake).count("get") == 3 + 1 + 1, "three reads still open, one settled, one after publishing"
     assert pauses.count(rp.SETTLE_PAUSE_SECONDS) == 3
 
 
 def test_a_draft_that_cannot_be_read_by_id_for_a_moment_is_retried(files, monkeypatch):
     fake = use(monkeypatch, FakeGitHub(files, reread_fails=2))
-    assert rp.publish(REPO, TAG, files) == []
+    assert rp.publish(REPO, TAG, SHA, files) == []
     assert verbs(fake).count("get") == 2 + 1 + 1
 
 
 def test_a_draft_that_can_never_be_read_by_id_publishes_nothing(files, monkeypatch):
     fake = use(monkeypatch, FakeGitHub(files, reread_fails=999))
-    found = rp.publish(REPO, TAG, files)
+    found = rp.publish(REPO, TAG, SHA, files)
     assert f"after {rp.SETTLE_TRIES} reads of the draft: could not read release 77: HTTP 502" in found[0]
     assert "PATCH" not in verbs(fake) and verbs(fake).count("get") == rp.SETTLE_TRIES
 
 
 def test_a_problem_that_time_cannot_fix_ends_the_wait_at_once(files, monkeypatch):
     fake = use(monkeypatch, FakeGitHub(files, digest="wrong"))
-    found = rp.publish(REPO, TAG, files)
+    found = rp.publish(REPO, TAG, SHA, files)
     assert verbs(fake).count("get") == 1 and "PATCH" not in verbs(fake)
     assert any("not the sha256 of the attested file" in p for p in found)
 
 
 def test_an_asset_whose_digest_differs_from_the_attested_file_is_never_published(files, monkeypatch):
     fake = use(monkeypatch, FakeGitHub(files, digest="wrong"))
-    found = rp.publish(REPO, TAG, files)
+    found = rp.publish(REPO, TAG, SHA, files)
     assert any("not the sha256 of the attested file" in p for p in found) and "PATCH" not in verbs(fake)
 
 
-def test_a_github_that_reports_no_digest_does_not_block_the_release_but_says_so(files, monkeypatch, capsys):
-    use(monkeypatch, FakeGitHub(files, digest=None))
-    assert rp.publish(REPO, TAG, files) == []
-    out = capsys.readouterr().out
-    assert "notice: GitHub reports no sha256 for " in out
+def test_a_github_that_reports_no_digest_stops_the_release_unpublished_after_the_bounded_wait(files, monkeypatch):
+    """A published release is locked, so a file nobody compared could not be corrected; a draft can be deleted."""
+    fake = use(monkeypatch, FakeGitHub(files, digest=None))
+    found = rp.publish(REPO, TAG, SHA, files)
     for name in (WHEEL, SDIST, SBOM, PROV):
-        assert name in out
-    assert "integrity rests on the sha256 list checked in this job and on the attestations" in out
+        assert any(f"GitHub reports no sha256 for asset {name}" in p for p in found)
+    assert any("nothing was made public" in p for p in found)
+    assert "PATCH" not in verbs(fake) and verbs(fake).count("get") == rp.SETTLE_TRIES
 
 
-def test_no_notice_is_printed_when_github_reports_the_digests(files, monkeypatch, capsys):
-    use(monkeypatch, FakeGitHub(files))
-    assert rp.publish(REPO, TAG, files) == []
-    assert "no sha256" not in capsys.readouterr().out
+@pytest.mark.parametrize(
+    ("options", "words"),
+    [
+        ({"shown_tag": "v9.9.9"}, f"the release is for 'v9.9.9', expected '{TAG}'"),
+        ({"points_at": "e" * 40}, f"the tag {TAG} now points at {'e' * 40}, not at {SHA}"),
+        ({"points_at": "e" * 40, "annotated": False}, f"the tag {TAG} now points at {'e' * 40}, not at {SHA}"),
+        ({"points_at": None}, f"could not read the commit of the tag {TAG}: gh: Not Found (HTTP 404)"),
+    ],
+)
+def test_a_release_for_another_tag_or_a_tag_that_moved_is_never_published(files, monkeypatch, options, words):
+    fake = use(monkeypatch, FakeGitHub(files, **options))
+    found = rp.publish(REPO, TAG, SHA, files)
+    assert words in found[0] and any("nothing was made public" in p for p in found)
+    assert "PATCH" not in verbs(fake) and verbs(fake).count("get") == 1, "not waited for: time does not fix it"
 
 
-def test_the_missing_digest_notice_is_an_annotation_under_actions(files, monkeypatch, capsys):
-    monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    use(monkeypatch, FakeGitHub(files, digest=None))
-    rp.publish(REPO, TAG, files)
-    assert "::notice::GitHub reports no sha256" in capsys.readouterr().out
+def test_a_tag_without_an_object_of_its_own_is_followed_too(files, monkeypatch):
+    fake = use(monkeypatch, FakeGitHub(files, annotated=False))
+    assert rp.publish(REPO, TAG, SHA, files) == [] and verbs(fake).count("tag") == 1
 
 
 def test_a_draft_that_is_slow_to_appear_in_the_listing_is_waited_for(files, monkeypatch):
     fake = use(monkeypatch, FakeGitHub(files, invisible_lists=3))
-    assert rp.publish(REPO, TAG, files) == []
+    assert rp.publish(REPO, TAG, SHA, files) == []
     assert verbs(fake).count("list") == 1 + 4
 
 
 def test_a_draft_that_never_appears_publishes_nothing(files, monkeypatch):
     fake = use(monkeypatch, FakeGitHub(files, invisible_lists=99))
-    found = rp.publish(REPO, TAG, files)
+    found = rp.publish(REPO, TAG, SHA, files)
     assert found == [f"the draft release for {TAG} could not be found after it was created; nothing was made public"]
     assert "PATCH" not in verbs(fake)
 
@@ -571,26 +605,73 @@ def test_two_releases_for_the_tag_after_creating_one_publish_nothing(files, monk
         return result
 
     fake.create = create_twice
-    found = rp.publish(REPO, TAG, files)
+    found = rp.publish(REPO, TAG, SHA, files)
     assert found and "2 releases now exist" in found[0] and "PATCH" not in verbs(fake)
+
+
+def said_with_care(found: list[str]) -> bool:
+    """After the publish request the release may be public: no message may say it is not, or tell to delete it."""
+    said = " ".join(found)
+    return (
+        found[0] == f"could not show that release {TAG} is public"
+        and "nothing was made public" not in said
+        and f"the release may be public. Look at https://github.com/{REPO}/releases now" in said
+        and "Marked Draft: delete that entry (the tag stays)" in said
+        and "Not marked Draft: it is published; leave it as it is and never delete it" in said
+    )
 
 
 @pytest.mark.parametrize("error", ["HTTP 403: Resource not accessible by integration", "HTTP 404: Not Found"])
 def test_a_publish_request_refused_with_403_or_404_leaves_the_draft_with_clear_instructions(files, monkeypatch, error):
     fake = use(monkeypatch, FakeGitHub(files, patch_error=error))
-    found = rp.publish(REPO, TAG, files)
-    assert f"could not make release {TAG} public: {error}" == found[0]
-    assert any("nothing was made public" in p and f"https://github.com/{REPO}/releases" in p for p in found)
-    assert any("the tag stays" in p for p in found)
-    assert rp.WORKFLOWS_NOTE in found, "the likely cause is named: a token cannot modify a release touching workflows"
+    found = rp.publish(REPO, TAG, SHA, files)
+    assert said_with_care(found) and f"GitHub's answer to the publish request: {error}" in found
+    assert rp.WORKFLOWS_NOTE in found, "a possible cause is named: a token cannot modify a release touching workflows"
     assert fake.releases[0]["draft"] is True, "the draft is left as it is, unpublished"
 
 
-def test_a_publish_request_that_fails_for_another_reason_still_says_nothing_is_public(files, monkeypatch):
+def test_a_publish_request_that_fails_for_another_reason_gives_no_hint_about_workflows(files, monkeypatch):
     use(monkeypatch, FakeGitHub(files, patch_error="HTTP 500: server error"))
-    found = rp.publish(REPO, TAG, files)
-    assert "could not make release" in found[0] and any("nothing was made public" in p for p in found)
-    assert rp.WORKFLOWS_NOTE not in found
+    found = rp.publish(REPO, TAG, SHA, files)
+    assert said_with_care(found) and rp.WORKFLOWS_NOTE not in found
+
+
+def test_an_answer_lost_after_github_published_is_a_success(files, monkeypatch):
+    fake = use(monkeypatch, FakeGitHub(files, answer_lost=True))
+    assert rp.publish(REPO, TAG, SHA, files) == [] and verbs(fake).count("PATCH") == 1
+
+
+def test_a_stale_read_after_the_publish_request_is_waited_for(files, monkeypatch):
+    fake = use(monkeypatch, FakeGitHub(files, stale_reads=3))
+    assert rp.publish(REPO, TAG, SHA, files) == []
+    assert verbs(fake).count("get") == 1 + 3 + 1 and verbs(fake).count("PATCH") == 1
+
+
+@pytest.mark.parametrize(
+    ("options", "words"),
+    [({"stale_reads": 999}, "the release is still a draft"), ({"final_read_fails": True}, "release 77: HTTP 502")],
+)
+def test_a_release_that_cannot_be_shown_to_be_public_is_never_called_unpublished(files, monkeypatch, options, words):
+    fake = use(monkeypatch, FakeGitHub(files, **options))
+    found = rp.publish(REPO, TAG, SHA, files)
+    assert said_with_care(found) and any(words in p for p in found)
+    assert fake.releases[0]["draft"] is False, "it is in fact public"
+    assert verbs(fake).count("get") == 1 + rp.SETTLE_TRIES, "bounded"
+
+
+def test_a_create_that_fails_part_way_leaves_a_draft_that_is_never_published_or_changed(files, monkeypatch):
+    fake = use(monkeypatch, FakeGitHub(files, create_fails=True, partial_draft=True))
+    assert any("nothing was made public. A draft may be left behind" in p for p in rp.publish(REPO, TAG, SHA, files))
+    assert verbs(fake) == ["list", "create"] and fake.releases[0]["draft"] is True
+    again = use(monkeypatch, FakeGitHub(files, releases=fake.releases))
+    assert "already has a draft" in rp.publish(REPO, TAG, SHA, files)[0] and verbs(again) == ["list"]
+
+
+@pytest.mark.parametrize("text", ["sha256 4031404", "issue 404", "refusing to allow a workflow", "HTTP 4040"])
+def test_the_hint_about_workflows_needs_a_real_http_403_or_404(text):
+    assert rp.possible_cause(text) == []
+    assert rp.possible_cause("HTTP 403: Resource not accessible") == [rp.WORKFLOWS_NOTE]
+    assert rp.possible_cause("gh: Not Found (HTTP 404)") == [rp.WORKFLOWS_NOTE]
 
 
 def test_a_draft_that_cannot_be_created_because_of_workflow_permission_says_why(files, monkeypatch):
@@ -603,7 +684,7 @@ def test_a_draft_that_cannot_be_created_because_of_workflow_permission_says_why(
             )
 
     use(monkeypatch, Refused(files))
-    found = rp.publish(REPO, TAG, files)
+    found = rp.publish(REPO, TAG, SHA, files)
     assert "could not create the draft release" in found[0] and rp.WORKFLOWS_NOTE in found
     assert any("nothing was made public" in p for p in found)
 
@@ -620,8 +701,8 @@ def test_a_failed_step_is_also_written_to_the_job_summary(tmp_path, monkeypatch,
 
 def test_a_release_that_is_still_a_draft_afterwards_is_reported(files, monkeypatch):
     use(monkeypatch, FakeGitHub(files, patch_keeps_draft=True))
-    found = rp.publish(REPO, TAG, files)
-    assert any("still a draft" in p for p in found) and any("check the release page now" in p for p in found)
+    found = rp.publish(REPO, TAG, SHA, files)
+    assert any("still a draft" in p for p in found) and said_with_care(found)
 
 
 def test_pages_of_releases_are_read_one_after_the_other():
@@ -638,28 +719,13 @@ def test_unreadable_answers_from_github_are_reported_not_raised(files, monkeypat
             return super().__call__(*args)
 
     use(monkeypatch, Garbage(files))
-    assert "could not read the list of releases" in rp.publish(REPO, TAG, files)[0]
+    assert "could not read the list of releases" in rp.publish(REPO, TAG, SHA, files)[0]
     monkeypatch.setattr(rp, "gh", lambda *a: _Done(0, "[1]", ""))
     assert rp.get_release(REPO, 1) == (None, "release 1 did not come back as an object")
     monkeypatch.setattr(rp, "gh", lambda *a: _Done(0, "nope", ""))
     assert rp.get_release(REPO, 1)[1].startswith("could not read release 1")
     monkeypatch.setattr(rp, "gh", lambda *a: _Done(1, "", "HTTP 404"))
     assert rp.get_release(REPO, 1) == (None, "could not read release 1: HTTP 404")
-
-
-def test_a_release_that_cannot_be_read_back_is_reported(files, monkeypatch):
-    fake = use(monkeypatch, FakeGitHub(files))
-    original = fake.__call__
-
-    def fail_reread(*args):
-        published = any(c[:3] == ("api", "--method", "PATCH") for c in fake.calls)
-        if published and args[0] == "api" and "--paginate" not in args and "PATCH" not in args:
-            return _Done(1, "", "HTTP 502")
-        return original(*args)
-
-    monkeypatch.setattr(rp, "gh", fail_reread)
-    found = rp.publish(REPO, TAG, files)
-    assert "could not read release 77: HTTP 502" in found[0] and "check the release page" in found[0]
 
 
 # --- the command line ------------------------------------------------------------------------------------------------
@@ -679,12 +745,12 @@ def test_the_command_line_runs_both_steps_and_prints_annotations_under_actions(f
     assert rp.main([*write, "--out-dir", str(files / "fresh")]) == 0 and (files / "fresh" / PROV).is_file()
     assert rp.main([*write, "--out-dir", str(files / "fresh")]) == 1, "a provenance file is never replaced"
     capsys.readouterr()
-    assert rp.main(["publish", "--repo", REPO, "--tag", TAG, "--dir", str(files)]) == 0
+    assert rp.main(["publish", "--repo", REPO, "--tag", TAG, "--source-digest", SHA, "--dir", str(files)]) == 0
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    assert rp.main(["publish", "--repo", REPO, "--tag", TAG, "--dir", str(files)]) == 1
+    assert rp.main(["publish", "--repo", REPO, "--tag", TAG, "--source-digest", SHA, "--dir", str(files)]) == 1
     assert f"::error::{TAG} already has a public release" in capsys.readouterr().out
     monkeypatch.delenv("GITHUB_ACTIONS")
-    assert rp.main(["publish", "--repo", REPO, "--tag", TAG, "--dir", str(files)]) == 1
+    assert rp.main(["publish", "--repo", REPO, "--tag", TAG, "--source-digest", SHA, "--dir", str(files)]) == 1
     assert f"error: {TAG} already has a public release" in capsys.readouterr().out
     with pytest.raises(SystemExit):
         rp.main(["verify-attestations", "--dir", str(files / "dist"), "--repo", REPO])  # strict flags are required
