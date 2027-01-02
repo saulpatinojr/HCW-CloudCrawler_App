@@ -31,16 +31,22 @@ once, merge one before rebasing the next.
   (`packages/cloud-crawler-core/src/cloud_crawler_core/redaction.py`) over every string it ingests, and its JSON web
   token alternative took time proportional to the square of the text on a long run of `eyJ` with no dot: 65,535
   characters (`"eyJ" * 21845`) held the process for about a second, and about 80 such strings fit in a 5 MB upload. The
-  alternative now starts only where a run of token characters begins and takes its first segment possessively, so each
-  run is scanned once: the same text takes about 2 milliseconds. **Behaviour change (decided in the ticket):** a token
-  whose first segment is glued to a preceding letter, digit, `_` or `-` is not matched at that segment. The claims
-  segment of a real token also starts with `eyJ` and follows a dot, so the claims and the signature are still redacted
-  and only the header stays; a space, quote, `=`, `:`, `/`, `.` or the start of the text before the token matches as
-  before. Every other shape (account and shared access keys, `sig=`, `ghp_` tokens, private key headers) is unchanged.
-  New tests run every pattern in the module against a hostile set at two text sizes (so a pattern added later is
-  covered without being listed), prove that the check would have caught the old pattern, and pin each shape's shortest
-  accepted length. The engine public surface does not change; the fix reaches the AddOn at the next engine release
-  (ADR 0002), after which its `MAX_TOKEN_STARTS` guard in `src/cloud_crawler_lab/inputs.py` can be removed.
+  alternative now starts only at the start of a run of token characters, skips that run up to its first `eyJ`, and then
+  matches exactly what the old alternative matched from there, so each run is scanned once: the same text takes about
+  2 milliseconds. What is redacted is unchanged, except that the characters of the same run before its first `eyJ` are
+  now redacted with the token (the `20` of `Bearer%20eyJ...`, the `x-` of `x-eyJ...`). A token glued to a preceding
+  letter, digit, `_` or `-` is therefore redacted in full, as it always was. One corner is not covered: a token that
+  starts exactly where a match of another secret shape ended, with nothing between (a private key header directly
+  followed by a token, or the value of `sig=`, `AccountKey=` or `SharedAccessKey=` directly followed by `_` or `-` and a
+  token), is no longer matched; real text has a space, a quote or a newline there, and a test pins the corner. Every
+  other shape (account and shared access keys, `sig=`, `ghp_` tokens, private key headers) is unchanged. New tests: a
+  hostile set of 36 text families, run against every pattern in the module at two text sizes, so a pattern added later is
+  covered without being listed; a proof that the check would have caught the old pattern; each shape's shortest accepted
+  length; every shape of token (three segments, truncated, opaque payload, unsigned, five segments) after each kind of
+  preceding text; and a seeded differential test against a copy of the old pattern (everything it redacted is still
+  redacted, and anything extra is a token character before the first `eyJ` of the same run). The engine public surface
+  does not change; the fix reaches the AddOn at the next engine release (ADR 0002), after which its `MAX_TOKEN_STARTS`
+  guard in `src/cloud_crawler_lab/inputs.py` can be removed.
 
 ### Added
 
